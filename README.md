@@ -64,6 +64,8 @@ Infrastructure-level settings: log level, schedule offset, snapshot name prefix,
 | `org.zvolta:snapshot-monthly` | Monthly snapshots to retain | `12` |
 | `org.zvolta:snapshot-yearly` | Yearly snapshots to retain | `3` |
 
+A count is how many snapshots of that kind to keep. `0` keeps none and prunes the ones already there. If a count is unset or mistyped, Zvolta takes no snapshots of that kind and leaves existing ones alone.
+
 Properties inherit from parent datasets. Set a policy on `pool/data` and all child datasets pick it up. Override on any child as needed.
 
 ## How Zvolta Compares to SANoid

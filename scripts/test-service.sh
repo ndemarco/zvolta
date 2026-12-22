@@ -33,8 +33,8 @@ install -D -m 0644 configs/zvolta.toml.example /etc/zvolta/zvolta.toml.example
 echo 'datasets = ["zvolta-test"]' > /etc/zvolta/zvolta.toml
 install -m 0644 configs/zvolta.service /lib/systemd/system/zvolta.service
 
-# The older of these two is past retention, so the daemon must destroy it.
-zfs snapshot "${DATASET}@zvolta_hourly_2020-01-01T00-00-00Z"
+# This one is past retention, so the daemon must destroy it.
+zfs snapshot -o org.zvolta:tier=hourly "${DATASET}@zvolta_2020-01-01T00-00-00Z"
 zfs set org.zvolta:autosnap=on org.zvolta:autoprune=on org.zvolta:snapshot-hourly=1 "$DATASET"
 
 ./scripts/postinstall.sh
@@ -43,11 +43,11 @@ zfs set org.zvolta:autosnap=on org.zvolta:autoprune=on org.zvolta:snapshot-hourl
 # Type=notify: start returns only after the daemon reports that it is ready.
 systemctl start zvolta || fail "service did not start"
 for _ in $(seq 1 20); do
-    snapshots | grep -q '@zvolta_20[2-9]' && ! snapshots | grep -q '@zvolta_hourly_2020' && break
+    snapshots | grep -q '@zvolta_202[1-9]' && ! snapshots | grep -q '@zvolta_2020' && break
     sleep 0.5
 done
-snapshots | grep -q '@zvolta_20[2-9]' || fail "no snapshot was created"
-snapshots | grep -q '@zvolta_hourly_2020' && fail "the expired snapshot was not destroyed"
+snapshots | grep -q '@zvolta_202[1-9]' || fail "no snapshot was created"
+snapshots | grep -q '@zvolta_2020' && fail "the expired snapshot was not destroyed"
 [ -f /run/zvolta/zvolta.pid ] || fail "no lock file in /run/zvolta"
 
 pid="$(main_pid)"

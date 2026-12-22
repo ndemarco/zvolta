@@ -63,52 +63,23 @@ const TimestampFormat = "2006-01-02T15-04-05Z"
 // FormatName builds a snapshot name from prefix and timestamp.
 // Example: zvolta_2026-03-05T14-00-00Z
 //
-// Tier is no longer encoded in the name (D18) — it lives on each snapshot as
-// the org.zvolta:tier user property. Samba's vfs_shadow_copy2 only supports a
-// single shadow:format strftime pattern, which can't match multiple tier
-// strings embedded in the name.
+// The name does not say which tiers the snapshot serves; that is in its
+// org.zvolta:tier property. Samba finds snapshots by a single timestamp
+// pattern, so every name must have the same form (D18).
 func FormatName(prefix string, t time.Time) string {
-	return fmt.Sprintf("%s%s", prefix, t.UTC().Format(TimestampFormat))
+	return prefix + t.UTC().Format(TimestampFormat)
 }
 
-// ParsedName holds the components extracted from a snapshot name.
-// Tier is empty for new-format names; the caller resolves it from the
-// org.zvolta:tier user property in that case.
-type ParsedName struct {
-	Prefix    string
-	Tier      Tier // empty for new-format names; non-empty for legacy zvolta_<tier>_<ts> names
-	Timestamp time.Time
-}
-
-// ParseName extracts components from a snapshot name. Accepts both formats:
-//   - New: prefix + timestamp           (e.g. "zvolta_2026-03-05T14-00-00Z")
-//   - Legacy: prefix + tier + "_" + ts  (e.g. "zvolta_hourly_2026-03-05T14-00-00Z")
-//
-// Returns an error if the name doesn't have the given prefix or if neither
-// format produces a valid timestamp.
-func ParseName(name, prefix string) (ParsedName, error) {
-	if !strings.HasPrefix(name, prefix) {
-		return ParsedName{}, fmt.Errorf("name %q does not start with prefix %q", name, prefix)
+// ParseName returns the timestamp in a snapshot name, or an error if the name
+// is not exactly prefix + timestamp.
+func ParseName(name, prefix string) (time.Time, error) {
+	rest, ok := strings.CutPrefix(name, prefix)
+	if !ok {
+		return time.Time{}, fmt.Errorf("name %q does not start with prefix %q", name, prefix)
 	}
-	rest := name[len(prefix):]
-
-	// Try new format first: rest is the bare timestamp.
-	if t, err := time.Parse(TimestampFormat, rest); err == nil {
-		return ParsedName{Prefix: prefix, Timestamp: t}, nil
-	}
-
-	// Fall back to legacy format: <tier>_<timestamp>.
-	idx := strings.Index(rest, "_")
-	if idx < 0 {
-		return ParsedName{}, fmt.Errorf("name %q: not a valid timestamp and no tier separator", name)
-	}
-	tier, err := ParseTier(rest[:idx])
+	t, err := time.Parse(TimestampFormat, rest)
 	if err != nil {
-		return ParsedName{}, fmt.Errorf("name %q: %w", name, err)
+		return time.Time{}, fmt.Errorf("name %q: %w", name, err)
 	}
-	t, err := time.Parse(TimestampFormat, rest[idx+1:])
-	if err != nil {
-		return ParsedName{}, fmt.Errorf("name %q: cannot parse timestamp %q: %w", name, rest[idx+1:], err)
-	}
-	return ParsedName{Prefix: prefix, Tier: tier, Timestamp: t}, nil
+	return t, nil
 }

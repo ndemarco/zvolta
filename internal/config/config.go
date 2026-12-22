@@ -1,11 +1,12 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"time"
 
-	"github.com/ndemarco/zvolta/internal/policy"
 	toml "github.com/pelletier/go-toml/v2"
 )
 
@@ -27,11 +28,6 @@ type Config struct {
 	// Datasets lists the root datasets Zvolta should manage. Zvolta reads policies
 	// recursively under each root.
 	Datasets []string `toml:"datasets"`
-
-	// Templates defines named policy presets. Datasets reference a template via
-	// org.zvolta:template=<name>; dataset-level ZFS properties override template values.
-	// Template keys are short property names (e.g. "snapshot-hourly", "autosnap").
-	Templates map[string]map[string]string `toml:"templates"`
 }
 
 // Duration wraps time.Duration for TOML string parsing (e.g., "5m", "-30s").
@@ -43,10 +39,6 @@ func (d *Duration) UnmarshalText(text []byte) error {
 	var err error
 	d.Duration, err = time.ParseDuration(string(text))
 	return err
-}
-
-func (d Duration) MarshalText() ([]byte, error) {
-	return []byte(d.Duration.String()), nil
 }
 
 // Defaults returns a Config with sane default values.
@@ -67,7 +59,12 @@ func Load(path string) (Config, error) {
 		return cfg, fmt.Errorf("reading config: %w", err)
 	}
 
-	if err := toml.Unmarshal(data, &cfg); err != nil {
+	dec := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		var unknown *toml.StrictMissingError
+		if errors.As(err, &unknown) {
+			return cfg, fmt.Errorf("unknown setting in config:\n%s", unknown.String())
+		}
 		return cfg, fmt.Errorf("parsing config: %w", err)
 	}
 
@@ -86,13 +83,6 @@ func (c *Config) validate() error {
 	}
 	if c.SnapshotPrefix == "" {
 		return fmt.Errorf("snapshot_prefix cannot be empty")
-	}
-	for name, tmpl := range c.Templates {
-		for key := range tmpl {
-			if !policy.IsTemplateKey(key) {
-				return fmt.Errorf("template %q has unknown key %q", name, key)
-			}
-		}
 	}
 	return nil
 }

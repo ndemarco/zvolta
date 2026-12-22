@@ -67,11 +67,6 @@ func (c *CLI) Run(args ...string) (string, error) {
 	}
 }
 
-// Dataset represents a ZFS dataset.
-type Dataset struct {
-	Name string
-}
-
 // Snapshot represents a ZFS snapshot.
 type Snapshot struct {
 	Name     string // full name: dataset@snapshot
@@ -88,31 +83,6 @@ type Client struct {
 // NewClient creates a Client with the default CLI commander.
 func NewClient(binary string) *Client {
 	return &Client{Cmd: &CLI{Binary: binary}}
-}
-
-// ListDatasets returns all ZFS datasets (filesystems and volumes).
-func (c *Client) ListDatasets() ([]Dataset, error) {
-	out, err := c.Cmd.Run("list", "-H", "-o", "name", "-t", "filesystem,volume")
-	if err != nil {
-		return nil, err
-	}
-	var datasets []Dataset
-	for _, line := range splitLines(out) {
-		if line != "" {
-			datasets = append(datasets, Dataset{Name: line})
-		}
-	}
-	return datasets, nil
-}
-
-// GetProperty reads a single ZFS property on a dataset. Returns the value, or
-// "-" if the property is not set (ZFS default for user properties).
-func (c *Client) GetProperty(dataset, property string) (string, error) {
-	out, err := c.Cmd.Run("get", "-H", "-o", "value", property, dataset)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(out), nil
 }
 
 // GetProperties reads multiple ZFS properties on a dataset. Returns a map of
@@ -166,17 +136,10 @@ func (c *Client) InheritProperty(dataset, property string) error {
 	return err
 }
 
-// CreateSnapshot creates a ZFS snapshot.
-func (c *Client) CreateSnapshot(dataset, snapName string) error {
-	full := fmt.Sprintf("%s@%s", dataset, snapName)
-	_, err := c.Cmd.Run("snapshot", full)
-	return err
-}
-
-// CreateSnapshotWithProps creates a ZFS snapshot and atomically sets user
+// CreateSnapshot creates a ZFS snapshot and atomically sets user
 // properties on it via `zfs snapshot -o k=v`. Property keys/values are passed
 // through verbatim — callers should use the full property name (e.g. "org.zvolta:tier").
-func (c *Client) CreateSnapshotWithProps(dataset, snapName string, props map[string]string) error {
+func (c *Client) CreateSnapshot(dataset, snapName string, props map[string]string) error {
 	full := fmt.Sprintf("%s@%s", dataset, snapName)
 	args := make([]string, 0, 1+2*len(props)+1)
 	args = append(args, "snapshot")

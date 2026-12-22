@@ -67,7 +67,7 @@ func TestIntegrationCreateAndList(t *testing.T) {
 		}
 		found := false
 		for _, s := range snaps {
-			if s.Parsed.Timestamp.Equal(now) {
+			if s.Timestamp.Equal(now) {
 				found = true
 			}
 		}
@@ -118,8 +118,8 @@ func TestIntegrationPrune(t *testing.T) {
 
 	// Verify the remaining are the newest two (13:00 and 14:00 UTC)
 	for _, s := range grouped[TierHourly] {
-		if s.Parsed.Timestamp.Hour() < 13 {
-			t.Errorf("expected only newest to remain, got %v", s.Parsed.Timestamp)
+		if s.Timestamp.Hour() < 13 {
+			t.Errorf("expected only newest to remain, got %v", s.Timestamp)
 		}
 	}
 }
@@ -174,38 +174,6 @@ func TestIntegrationCreateSetsTierProperty(t *testing.T) {
 	got := tierProps[expectedName]
 	if got != string(TierHourly) {
 		t.Errorf("tier property for %s = %q, want %q", expectedName, got, string(TierHourly))
-	}
-}
-
-func TestIntegrationListManagedHandlesLegacyNames(t *testing.T) {
-	requirePool(t, testPool)
-	mgr := testManager()
-	cleanSnapshots(t, mgr)
-	defer cleanSnapshots(t, mgr)
-
-	// Create a snapshot with the legacy name format directly via ZFS, no tier
-	// property — simulates a snapshot created by an older zvolta build.
-	legacyName := "zvolta_daily_2025-07-04T00-00-00Z"
-	if err := mgr.ZFS.CreateSnapshot(testDataset, legacyName); err != nil {
-		t.Fatalf("CreateSnapshot legacy: %v", err)
-	}
-
-	// Also create one new-format snapshot via the manager.
-	now := time.Date(2025, 7, 4, 14, 0, 0, 0, time.UTC)
-	if err := mgr.Create(testDataset, []Tier{TierHourly}, now); err != nil {
-		t.Fatalf("Create new: %v", err)
-	}
-
-	grouped, err := mgr.ListManaged(testDataset)
-	if err != nil {
-		t.Fatalf("ListManaged: %v", err)
-	}
-
-	if len(grouped[TierDaily]) != 1 {
-		t.Errorf("expected 1 daily (legacy), got %d", len(grouped[TierDaily]))
-	}
-	if len(grouped[TierHourly]) != 1 {
-		t.Errorf("expected 1 hourly (new format), got %d", len(grouped[TierHourly]))
 	}
 }
 

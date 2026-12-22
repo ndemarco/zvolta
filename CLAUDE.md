@@ -6,7 +6,7 @@ ZFS snapshot lifecycle management with Windows Previous Versions integration.
 - **Language:** Go
 - **Module:** `github.com/ndemarco/zvolta`
 - **Config format:** TOML (server config), ZFS custom properties (per-dataset policy)
-- **Key docs:** `DECISIONS.md`, `PLAN_PHASE1.md`, `PROJECT_INITIAL_DESCRIPTION.md`
+- **Key docs:** `DECISIONS.md`, `docs/priorities.md`
 - **Reference code:** `_reference/sanoid/` (git submodule — SANoid source for studying scheduling, retention, and edge cases)
 
 ## Build
@@ -45,7 +45,7 @@ configs/             Example config files
 - **Snapshot names:** `{prefix}{ISO8601}` e.g., `zvolta_2026-03-05T14-00-00Z`; tiers are a comma-separated list in the snapshot's `org.zvolta:tier` property (D18)
 - **Logging:** stdout only via `log/slog`. systemd journal captures output. (D13)
 - **Scheduling:** Clock-aligned with configurable offset, 1-minute minimum tick. (D4, D12)
-- **Retention:** Count-based per tier. (D3)
+- **Retention:** Count-based per tier (D3). `0` keeps none; unset or invalid leaves existing snapshots alone (D19).
 - **No SANoid compatibility.** Clean room replacement. (D7)
 
 ## CLI Subcommands

@@ -13,13 +13,15 @@ func testPolicy() *policy.Policy {
 		Dataset:        "tank/data",
 		AutoSnap:       true,
 		AutoPrune:      true,
-		FrequentCount:  12,
 		FrequentPeriod: 5,
-		HourlyCount:    24,
-		DailyCount:     30,
-		WeeklyCount:    4,
-		MonthlyCount:   12,
-		YearlyCount:    3,
+		Retention: map[snapshot.Tier]int{
+			snapshot.TierFrequent: 12,
+			snapshot.TierHourly:   24,
+			snapshot.TierDaily:    30,
+			snapshot.TierWeekly:   4,
+			snapshot.TierMonthly:  12,
+			snapshot.TierYearly:   3,
+		},
 	}
 }
 
@@ -118,9 +120,9 @@ func TestDueFrequentNotDueYet(t *testing.T) {
 func TestDueWithOffset(t *testing.T) {
 	s := &Schedule{Offset: 5 * time.Minute}
 	p := &policy.Policy{
-		Dataset:     "tank/data",
-		AutoSnap:    true,
-		HourlyCount: 24,
+		Dataset:   "tank/data",
+		AutoSnap:  true,
+		Retention: map[snapshot.Tier]int{snapshot.TierHourly: 24},
 	}
 
 	// At 14:04 with +5m offset, the effective boundary is 13:05 (previous hour + 5m offset).
@@ -156,9 +158,9 @@ func TestDueWithOffset(t *testing.T) {
 func TestDueWeeklyBoundary(t *testing.T) {
 	s := &Schedule{}
 	p := &policy.Policy{
-		Dataset:     "tank/data",
-		AutoSnap:    true,
-		WeeklyCount: 4,
+		Dataset:   "tank/data",
+		AutoSnap:  true,
+		Retention: map[snapshot.Tier]int{snapshot.TierWeekly: 4},
 	}
 
 	// Sunday March 8 2026 is a Sunday
@@ -179,13 +181,13 @@ func TestDueWeeklyBoundary(t *testing.T) {
 	}
 }
 
-func TestDueDisabledTier(t *testing.T) {
+func TestDueSkipsTierWithoutCount(t *testing.T) {
 	s := &Schedule{}
 	p := &policy.Policy{
-		Dataset:     "tank/data",
-		AutoSnap:    true,
-		HourlyCount: 24,
-		// daily is 0 — disabled
+		Dataset:   "tank/data",
+		AutoSnap:  true,
+		Retention: map[snapshot.Tier]int{snapshot.TierHourly: 24},
+		// daily has no count
 	}
 
 	now := time.Date(2026, 3, 5, 14, 30, 0, 0, time.UTC)
@@ -193,7 +195,7 @@ func TestDueDisabledTier(t *testing.T) {
 
 	for _, tier := range due {
 		if tier == snapshot.TierDaily {
-			t.Error("daily should not be due — count is 0")
+			t.Error("daily should not be due — it has no count")
 		}
 	}
 }

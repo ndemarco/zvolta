@@ -23,7 +23,7 @@ func (s *Schedule) Due(p *policy.Policy, now time.Time, lastSnap map[snapshot.Ti
 	}
 	var due []snapshot.Tier
 	for _, tier := range snapshot.AllTiers() {
-		if !p.IsEnabled(tier) {
+		if !p.TakesSnapshots(tier) {
 			continue
 		}
 		boundary := previousBoundary(tier, p, now, offset)
@@ -45,9 +45,6 @@ func previousBoundary(tier snapshot.Tier, p *policy.Policy, now time.Time, offse
 	switch tier {
 	case snapshot.TierFrequent:
 		period := time.Duration(p.FrequentPeriod) * time.Minute
-		if period <= 0 {
-			period = 5 * time.Minute
-		}
 		// Align to period within the hour
 		minutesSinceHour := time.Duration(adjusted.Minute())*time.Minute + time.Duration(adjusted.Second())*time.Second
 		periodsElapsed := minutesSinceHour / period

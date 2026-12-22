@@ -37,9 +37,8 @@ func New(cfg config.Config, configFile string, logger *slog.Logger) *Daemon {
 		ConfigFile: configFile,
 		ZFS:        client,
 		Policy: &policy.Engine{
-			ZFS:       client,
-			Templates: cfg.Templates,
-			Logger:    logger,
+			ZFS:    client,
+			Logger: logger,
 		},
 		Scheduler: &scheduler.Schedule{Offset: cfg.ScheduleOffset.Duration},
 		Snapshots: &snapshot.Manager{
@@ -52,8 +51,8 @@ func New(cfg config.Config, configFile string, logger *slog.Logger) *Daemon {
 }
 
 // reload re-reads the config file and applies changes that are safe to update
-// without restarting. Fields that require restart (snapshot_prefix, zfs_binary)
-// are ignored with a warning if they differ.
+// without restarting. Fields that require restart (snapshot_prefix, zfs_binary,
+// log_level) are ignored with a warning if they differ.
 func (d *Daemon) reload() {
 	cfg, err := config.Load(d.ConfigFile)
 	if err != nil {
@@ -70,9 +69,13 @@ func (d *Daemon) reload() {
 			"current", d.Config.ZFSBinary, "new", cfg.ZFSBinary)
 		cfg.ZFSBinary = d.Config.ZFSBinary
 	}
+	if cfg.LogLevel != d.Config.LogLevel {
+		d.Logger.Warn("log_level change requires daemon restart; ignoring",
+			"current", d.Config.LogLevel, "new", cfg.LogLevel)
+		cfg.LogLevel = d.Config.LogLevel
+	}
 	d.Config = cfg
 	d.Scheduler.Offset = cfg.ScheduleOffset.Duration
-	d.Policy.Templates = cfg.Templates
 	d.warnIfNoDatasets()
 	d.Logger.Info("config reloaded",
 		"datasets", cfg.Datasets,
@@ -237,13 +240,7 @@ func (d *Daemon) processDataset(p *policy.Policy, now time.Time) error {
 
 	// Prune if autoprune is enabled
 	if p.AutoPrune {
-		retention := make(map[snapshot.Tier]int)
-		for _, tier := range snapshot.AllTiers() {
-			if count := p.RetentionFor(tier); count > 0 {
-				retention[tier] = count
-			}
-		}
-		if _, err := d.Snapshots.Prune(p.Dataset, retention, false); err != nil {
+		if _, err := d.Snapshots.Prune(p.Dataset, p.Retention, false); err != nil {
 			return errors.Join(createErr, fmt.Errorf("pruning %s: %w", p.Dataset, err))
 		}
 	}

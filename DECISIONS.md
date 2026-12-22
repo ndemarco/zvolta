@@ -57,7 +57,7 @@ An instance-wide offset (positive or negative) is configurable in the server con
 - Predictable snapshot times that users can reason about
 - Offset handles cases where midnight snapshots conflict with other scheduled work
 
-**Phase 2 consideration:** Per-dataset schedule offset via `org.zvolta:schedule-offset` ZFS property, inheritable down the dataset tree. This would allow different dataset subtrees to snapshot at different offsets while keeping the global offset as the default.
+A dataset can override the offset (D16).
 
 ---
 
@@ -83,14 +83,13 @@ An instance-wide offset (positive or negative) is configurable in the server con
 
 ---
 
-## D7: SANoid Compatibility — None (Clean Room)
+## D7: sanoid Compatibility — None (Clean Room)
 
-**Decision:** Zvolta does not attempt to read, manage, or coexist with SANoid-named snapshots. It is a clean replacement.
+**Decision:** Zvolta does not read sanoid's configuration or manage its snapshots. It never touches a snapshot it did not take, so both can run on the same dataset during a migration.
 
 **Rationale:**
-- Avoids complexity of parsing SANoid naming conventions
-- Users migrating from SANoid should decommission it first
-- Clean separation prevents accidental pruning of SANoid snapshots
+- Avoids the complexity of parsing sanoid's naming conventions
+- Clean separation prevents accidental pruning of sanoid's snapshots
 
 ---
 
@@ -107,35 +106,13 @@ An instance-wide offset (positive or negative) is configurable in the server con
 
 ---
 
-## D9: Snapshot Naming — Two-Layer Architecture
+## D9: Snapshot Naming — Ownership Prefix and Timestamp
 
-**Decision:** ZFS snapshots use a Zvolta-native naming scheme. Samba-compatible names are produced by a deterministic translation layer. These are two separate systems with two separate purposes, connected by a dynamic, definable bridge.
+**Decision:** Snapshots are named `{prefix}{ISO8601}`, e.g. `zvolta_2026-03-05T14-00-00Z`. The tiers a snapshot serves are in its `org.zvolta:tier` property (D18). Zvolta manages only snapshots that match this form exactly and have that property.
 
-**ZFS snapshot name format (Phase 1):**
-`zvolta_{tier}_{ISO8601}` e.g., `zvolta_hourly_2026-03-05T14-00-00Z`
-
-The name encodes three things:
-1. **Ownership prefix** (default `zvolta_`, overridable in server config) — namespace boundary so Zvolta never touches non-Zvolta snapshots and vice versa
-2. **Tier** (`hourly`, `daily`, etc.) — required for per-tier retention/pruning
-3. **Timestamp** (ISO 8601) — deterministic, lexicographically sortable, unique at 1-minute resolution
-
-**Superseded by D18:** the tier is no longer part of the name, and there is no translation layer or translation property. The rest of this entry is the original decision.
-
-**Samba name translation (Phase 2):**
-A per-dataset translation spec, held in a ZFS property, defines how to deterministically convert the Zvolta-native name into a Samba-compatible shadow copy name (e.g., `@GMT-2026.03.05-14.00.00`). The translation is:
-- Algorithmic and stateless — no mapping database
-- Reversible — given a Samba name, you can recover the ZFS snapshot name
-- Per-dataset configurable — different datasets can use different translation specs
-
-**Design of the translation spec is deferred to Phase 2.**
-
----
-
-## D10: Samba `.zfs/snapshot` vs Clone-Mount — Deferred
-
-**Decision:** Whether Samba reads from `.zfs/snapshot/<name>` directly or requires clone-mounted snapshots is deferred for investigation during Phase 2.
-
-**Superseded by D18.**
+**Rationale:**
+- The prefix (default `zvolta_`, set in the server config) marks which snapshots belong to Zvolta
+- The timestamp is UTC and sorts by name
 
 ---
 
@@ -162,17 +139,6 @@ A per-dataset translation spec, held in a ZFS property, defines how to determini
 
 ---
 
-## D14: Templates — Deferred to Phase 2
-
-**Decision:** The `org.zvolta:template` property (named/shared policy templates across datasets) is a Phase 2 feature. Phase 1 requires explicit per-dataset properties or inheritance.
-
-**Rationale:**
-- Inheritance already reduces repetition for common cases
-- Templates add configuration complexity that isn't needed for the MVP
-- Phase 2 can design templates alongside the naming algorithm
-
----
-
 ## D11: Testing — ZFS Test Pool in Build Pipeline
 
 **Decision:** Integration tests use a small ZFS pool created as part of the build pipeline (e.g., file-backed zpool). Unit tests mock ZFS CLI output.
@@ -186,7 +152,7 @@ A per-dataset translation spec, held in a ZFS property, defines how to determini
 
 ## D15: SIGHUP — Config Reload (fields that are safe vs. require restart)
 
-**Decision:** SIGHUP reloads the config file in place. Fields that are safe to update at runtime (`datasets`, `schedule_offset`, `log_level`, `templates`) are applied immediately. Fields that would corrupt state if changed mid-run (`snapshot_prefix`, `zfs_binary`) are ignored with a warning — they require a full daemon restart.
+**Decision:** SIGHUP reloads the config file in place. Fields that are safe to update at runtime (`datasets`, `schedule_offset`) are applied immediately. The others (`snapshot_prefix`, `zfs_binary`, `log_level`) need a daemon restart, and a change to them is ignored with a warning.
 
 **Rationale:**
 - `snapshot_prefix` is baked into every snapshot name Zvolta manages. Changing it at runtime would cause the daemon to stop recognising its own snapshots and create duplicates.
@@ -205,48 +171,42 @@ A per-dataset translation spec, held in a ZFS property, defines how to determini
 
 ---
 
-## D17: Policy Templates — Definition Location and Merge Semantics
-
-**Decision:** Templates are defined in the server config (`[templates.<name>]` sections), not as ZFS datasets. Datasets reference a template via `org.zvolta:template=<name>`. Template property values are the baseline; any dataset-level ZFS property that is not `-` (unset) overrides the template value.
-
-**Rationale:**
-- Templates are infrastructure-level configuration (shared across many datasets), so they belong in the server config, not on individual datasets.
-- Merge-by-override is intuitive: the dataset ZFS property always wins, making it safe to set a template globally and override specific tiers per dataset.
-- A template name that doesn't exist in the server config is a hard error at resolve time, not a silent fallback — prevents misconfiguration from going undetected.
-
----
-
 ## D18: Samba Integration — Option D (.zfs/snapshot + tier-agnostic naming)
 
 **Decision:** Snapshots use tier-agnostic names (`zvolta_<timestamp>`). The tiers a snapshot serves are recorded in its `org.zvolta:tier` user property, set atomically with snapshot creation via `zfs snapshot -o`. Samba reads `.zfs/snapshot` directly via `vfs_shadow_copy2`, with a single `shadow:format` pattern that covers all tiers.
 
 **Rationale:**
 - `vfs_shadow_copy2`'s `shadow:format` is a single strftime/strptime pattern. With tier embedded in the name (`zvolta_hourly_…`, `zvolta_daily_…`), no single format string can match all tiers — there's no strftime specifier for "match any of these literal strings."
-- The realistic alternatives under Option A as previously framed were: one Samba share per tier (operationally bad), or a naming redesign. The redesign is contained (two files, ~1 day) and unlocks one Samba config covering all tiers.
+- Keeping the tier in the name (Option A) would need one Samba share per tier.
 - Clone-mount (Option B) creates hundreds of mounts in normal use — rejected on operational grounds.
 - Symlink bridge (Option C) requires Samba's `wide links = yes`, re-introducing the security concern that flag exists to prevent — rejected.
 
-**One snapshot per instant:** Tiers due at the same moment share one snapshot, because they would share one name. `org.zvolta:tier` holds a comma-separated list, e.g. `hourly,daily,weekly`. A snapshot is pruned only when none of its tiers needs it. A tier with no retention count keeps its snapshots, so a missing or mistyped policy value never deletes anything.
+**One snapshot per instant:** Tiers due at the same moment share one snapshot, because they would share one name. `org.zvolta:tier` holds a comma-separated list, e.g. `hourly,daily,weekly`. A snapshot is pruned only when none of its tiers needs it. D19 covers retention counts.
 
 **Snapshot directory:** `snapdir` stays `hidden`. Samba can open `.zfs/snapshot` by path, and a visible directory would draw backups and ownership repairs into read-only snapshots.
-
-**Backward compatibility:** `ParseName` accepts both new (`zvolta_<ts>`) and legacy (`zvolta_<tier>_<ts>`) formats. `ListManaged` resolves tier from the parsed name when available, falls back to the `org.zvolta:tier` property otherwise. No migration needed; existing snapshots continue to be managed correctly until they age out of retention.
-
-**Supersedes:** D10 (deferred decision on Samba access path), and the tier-in-name format and translation layer in D9.
 
 Full analysis: `docs/p1-samba-decision.md`.
 
 ---
 
-## D19: Invalid Configuration — Report It, Disable the Least, Delete Nothing
+## D19: Retention Counts Are Literal, and Mistakes Delete Nothing
 
-**Decision:** An invalid ZFS property value logs one warning that names the dataset, the property and the value. It disables only its own setting: a bad retention count disables that tier, a bad `snapshot-frequent-period` disables the frequent tier, a bad `schedule-offset` falls back to the global offset. A dataset that references an unknown template is skipped, and the others are still processed. An unknown key in a `[templates.<name>]` block is a config error, and the daemon does not start.
+**Decision:** A tier's retention property says how many of its snapshots to keep.
 
-Snapshots of a disabled tier are kept, not pruned.
+| Value of e.g. `org.zvolta:snapshot-daily` | New daily snapshots | Existing daily snapshots |
+|---|---|---|
+| `7` | Taken | Newest 7 kept |
+| `0` | None | All pruned |
+| Unset | None | Left alone |
+| Invalid, e.g. `seven` | None, and a warning is logged | Left alone |
+
+Pruning applies only when `autosnap` and `autoprune` are both on. A snapshot that another tier still needs is kept.
+
+Any invalid property logs one warning that names the dataset, the property and the value, and affects only that setting. An invalid `snapshot-frequent-period` stops the frequent tier only. An invalid `schedule-offset` falls back to the global offset. An unknown setting in the config file is an error, and the daemon does not start.
 
 **Rationale:**
+- A deliberate `0` and a typo mean different things. Kept snapshots cost space, which can be recovered; deleted ones cannot.
 - A mistyped value must not stop snapshots for unrelated tiers or datasets.
-- A typo and a deliberate `0` look the same to pruning. Keeping snapshots costs space, which can be recovered; deleting them loses rollback points, which cannot. To remove them, use `zfs destroy`.
 
 ---
 

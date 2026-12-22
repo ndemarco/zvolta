@@ -33,51 +33,6 @@ func (m *MockCommander) Run(args ...string) (string, error) {
 	return "", nil
 }
 
-func TestListDatasets(t *testing.T) {
-	mock := NewMockCommander()
-	mock.Outputs["list -H -o name -t filesystem,volume"] = "tank\ntank/data\ntank/home\n"
-	client := &Client{Cmd: mock}
-
-	datasets, err := client.ListDatasets()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(datasets) != 3 {
-		t.Errorf("got %d datasets, want 3", len(datasets))
-	}
-	if datasets[1].Name != "tank/data" {
-		t.Errorf("datasets[1] = %q, want %q", datasets[1].Name, "tank/data")
-	}
-}
-
-func TestGetProperty(t *testing.T) {
-	mock := NewMockCommander()
-	mock.Outputs["get -H -o value org.zvolta:autosnap tank/data"] = "on\n"
-	client := &Client{Cmd: mock}
-
-	val, err := client.GetProperty("tank/data", "org.zvolta:autosnap")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if val != "on" {
-		t.Errorf("got %q, want %q", val, "on")
-	}
-}
-
-func TestGetPropertyUnset(t *testing.T) {
-	mock := NewMockCommander()
-	mock.Outputs["get -H -o value org.zvolta:autosnap tank/data"] = "-\n"
-	client := &Client{Cmd: mock}
-
-	val, err := client.GetProperty("tank/data", "org.zvolta:autosnap")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if val != "-" {
-		t.Errorf("got %q, want %q", val, "-")
-	}
-}
-
 func TestGetProperties(t *testing.T) {
 	mock := NewMockCommander()
 	mock.Outputs["get -H -o property,value org.zvolta:autosnap,org.zvolta:snapshot-hourly tank/data"] =
@@ -115,7 +70,8 @@ func TestCreateSnapshot(t *testing.T) {
 	mock := NewMockCommander()
 	client := &Client{Cmd: mock}
 
-	err := client.CreateSnapshot("tank/data", "zvolta_hourly_2026-03-05T14-00-00Z")
+	err := client.CreateSnapshot("tank/data", "zvolta_2026-03-05T14-00-00Z",
+		map[string]string{"org.zvolta:tier": "hourly"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -123,7 +79,7 @@ func TestCreateSnapshot(t *testing.T) {
 		t.Fatalf("expected 1 call, got %d", len(mock.Calls))
 	}
 	args := strings.Join(mock.Calls[0], " ")
-	if args != "snapshot tank/data@zvolta_hourly_2026-03-05T14-00-00Z" {
+	if args != "snapshot -o org.zvolta:tier=hourly tank/data@zvolta_2026-03-05T14-00-00Z" {
 		t.Errorf("got %q", args)
 	}
 }
@@ -132,12 +88,12 @@ func TestDestroySnapshot(t *testing.T) {
 	mock := NewMockCommander()
 	client := &Client{Cmd: mock}
 
-	err := client.DestroySnapshot("tank/data", "zvolta_hourly_2026-03-05T14-00-00Z")
+	err := client.DestroySnapshot("tank/data", "zvolta_2026-03-05T14-00-00Z")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	args := strings.Join(mock.Calls[0], " ")
-	if args != "destroy tank/data@zvolta_hourly_2026-03-05T14-00-00Z" {
+	if args != "destroy tank/data@zvolta_2026-03-05T14-00-00Z" {
 		t.Errorf("got %q", args)
 	}
 }
@@ -145,8 +101,8 @@ func TestDestroySnapshot(t *testing.T) {
 func TestListSnapshots(t *testing.T) {
 	mock := NewMockCommander()
 	mock.Outputs["list -H -p -o name,creation -t snapshot -s creation -r -d 1 tank/data"] =
-		"tank/data@zvolta_hourly_2026-03-05T13-00-00Z\t1772715600\n" +
-			"tank/data@zvolta_hourly_2026-03-05T14-00-00Z\t1772719200\n"
+		"tank/data@zvolta_2026-03-05T13-00-00Z\t1772715600\n" +
+			"tank/data@zvolta_2026-03-05T14-00-00Z\t1772719200\n"
 	client := &Client{Cmd: mock}
 
 	snaps, err := client.ListSnapshots("tank/data")
@@ -159,7 +115,7 @@ func TestListSnapshots(t *testing.T) {
 	if snaps[0].Dataset != "tank/data" {
 		t.Errorf("dataset = %q", snaps[0].Dataset)
 	}
-	if snaps[0].SnapName != "zvolta_hourly_2026-03-05T13-00-00Z" {
+	if snaps[0].SnapName != "zvolta_2026-03-05T13-00-00Z" {
 		t.Errorf("snapname = %q", snaps[0].SnapName)
 	}
 	if want := time.Date(2026, 3, 5, 13, 0, 0, 0, time.UTC); !snaps[0].Creation.Equal(want) {
@@ -169,10 +125,10 @@ func TestListSnapshots(t *testing.T) {
 
 func TestCommandError(t *testing.T) {
 	mock := NewMockCommander()
-	mock.Errors["list -H -o name -t filesystem,volume"] = fmt.Errorf("zfs list: pool not imported")
+	mock.Errors["destroy tank/data@x"] = fmt.Errorf("pool not imported")
 	client := &Client{Cmd: mock}
 
-	_, err := client.ListDatasets()
+	err := client.DestroySnapshot("tank/data", "x")
 	if err == nil {
 		t.Error("expected error")
 	}
