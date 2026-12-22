@@ -17,7 +17,7 @@ import (
 func requirePool(t *testing.T, pool string) {
 	t.Helper()
 	if err := exec.Command("zfs", "list", pool).Run(); err != nil {
-		t.Skipf("ZFS pool %q not available (run scripts/test-pool.sh to create it): %v", pool, err)
+		t.Skipf("ZFS pool %q not available (run scripts/setup-test-pool.sh to create it): %v", pool, err)
 	}
 }
 
@@ -30,7 +30,7 @@ func setupDaemon(t *testing.T) *Daemon {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	cfg := config.Defaults()
 	cfg.Datasets = []string{testPool}
-	return New(cfg, logger)
+	return New(cfg, "", logger)
 }
 
 func setProperty(t *testing.T, client *zfs.Client, dataset, prop, val string) {

@@ -18,7 +18,7 @@ const testDataset = "zvolta-test/data"
 func requirePool(t *testing.T, pool string) {
 	t.Helper()
 	if err := exec.Command("zfs", "list", pool).Run(); err != nil {
-		t.Skipf("ZFS pool %q not available (run scripts/test-pool.sh to create it): %v", pool, err)
+		t.Skipf("ZFS pool %q not available (run scripts/setup-test-pool.sh to create it): %v", pool, err)
 	}
 }
 

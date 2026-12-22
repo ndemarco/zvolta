@@ -37,7 +37,8 @@ jobs:
         run: sudo ./scripts/setup-test-pool.sh create
 
       - name: Integration tests
-        run: sudo go test -tags=integration -count=1 ./...
+        # -p 1: every package uses the same test pool, so they cannot run in parallel
+        run: sudo go test -tags=integration -count=1 -p 1 ./...
 
       - name: Destroy test pool
         if: always()
@@ -58,4 +59,4 @@ jobs:
           go-version: '1.26'
 
       - name: Vet
-        run: go vet ./...
+        run: go vet ./... && go vet -tags=integration ./...
