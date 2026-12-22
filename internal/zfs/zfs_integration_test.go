@@ -28,29 +28,6 @@ func cleanProps(t *testing.T, client *Client, dataset string) {
 	}
 }
 
-func TestIntegrationListDatasets(t *testing.T) {
-	requirePool(t, testPool)
-	client := NewClient("")
-	datasets, err := client.ListDatasets()
-	if err != nil {
-		t.Fatalf("ListDatasets: %v", err)
-	}
-
-	found := false
-	for _, ds := range datasets {
-		if ds.Name == testDataset {
-			found = true
-		}
-	}
-	if !found {
-		names := make([]string, len(datasets))
-		for i, ds := range datasets {
-			names[i] = ds.Name
-		}
-		t.Errorf("expected %s in dataset list, got: %v", testDataset, names)
-	}
-}
-
 func TestIntegrationSetGetProperty(t *testing.T) {
 	requirePool(t, testPool)
 	client := NewClient("")
@@ -61,11 +38,11 @@ func TestIntegrationSetGetProperty(t *testing.T) {
 		t.Fatalf("SetProperty: %v", err)
 	}
 
-	val, err := client.GetProperty(testDataset, "org.zvolta:autosnap")
+	props, err := client.GetProperties(testDataset, []string{"org.zvolta:autosnap"})
 	if err != nil {
-		t.Fatalf("GetProperty: %v", err)
+		t.Fatalf("GetProperties: %v", err)
 	}
-	if val != "on" {
+	if val := props["org.zvolta:autosnap"]; val != "on" {
 		t.Errorf("got %q, want %q", val, "on")
 	}
 }
@@ -76,11 +53,11 @@ func TestIntegrationGetPropertiesUnset(t *testing.T) {
 	cleanProps(t, client, testDataset)
 	cleanProps(t, client, testPool)
 
-	val, err := client.GetProperty(testDataset, "org.zvolta:snapshot-hourly")
+	props, err := client.GetProperties(testDataset, []string{"org.zvolta:snapshot-hourly"})
 	if err != nil {
-		t.Fatalf("GetProperty: %v", err)
+		t.Fatalf("GetProperties: %v", err)
 	}
-	if val != "-" {
+	if val := props["org.zvolta:snapshot-hourly"]; val != "-" {
 		t.Errorf("unset property should be %q, got %q", "-", val)
 	}
 }
@@ -88,13 +65,13 @@ func TestIntegrationGetPropertiesUnset(t *testing.T) {
 func TestIntegrationSnapshotLifecycle(t *testing.T) {
 	requirePool(t, testPool)
 	client := NewClient("")
-	snapName := "zvolta_hourly_2024-01-01T00-00-00Z"
+	snapName := "zvolta_2024-01-01T00-00-00Z"
 
 	// Clean up in case a previous run left this
 	_ = client.DestroySnapshot(testDataset, snapName)
 
 	// Create
-	err := client.CreateSnapshot(testDataset, snapName)
+	err := client.CreateSnapshot(testDataset, snapName, nil)
 	if err != nil {
 		t.Fatalf("CreateSnapshot: %v", err)
 	}
@@ -153,7 +130,7 @@ func TestIntegrationGetPropertiesRecursive(t *testing.T) {
 	// Snapshots inherit the property too, and must not be reported as datasets.
 	const snapName = "recursive-get-check"
 	_ = client.DestroySnapshot(testDataset, snapName)
-	if err := client.CreateSnapshot(testDataset, snapName); err != nil {
+	if err := client.CreateSnapshot(testDataset, snapName, nil); err != nil {
 		t.Fatalf("CreateSnapshot: %v", err)
 	}
 	defer client.DestroySnapshot(testDataset, snapName)
@@ -179,7 +156,7 @@ func TestIntegrationGetPropertiesRecursive(t *testing.T) {
 func TestIntegrationCreateSnapshotBadDataset(t *testing.T) {
 	requirePool(t, testPool)
 	client := NewClient("")
-	err := client.CreateSnapshot("nonexistent/dataset", "test-snap")
+	err := client.CreateSnapshot("nonexistent/dataset", "test-snap", nil)
 	if err == nil {
 		t.Error("expected error for nonexistent dataset")
 	}

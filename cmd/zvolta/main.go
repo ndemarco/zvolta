@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"text/tabwriter"
 	"time"
 
@@ -87,7 +88,7 @@ func statusCmd() *cobra.Command {
 				return err
 			}
 			client := zfs.NewClient(cfg.ZFSBinary)
-			engine := &policy.Engine{ZFS: client, Templates: cfg.Templates, Logger: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+			engine := &policy.Engine{ZFS: client, Logger: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 
 			w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(w, "DATASET\tAUTOSNAP\tAUTOPRUNE\tFREQ\tHOURLY\tDAILY\tWEEKLY\tMONTHLY\tYEARLY")
@@ -101,14 +102,18 @@ func statusCmd() *cobra.Command {
 					continue
 				}
 				for _, p := range policies {
-					freq := "-"
-					if p.FrequentCount > 0 {
-						freq = fmt.Sprintf("%d@%dm", p.FrequentCount, p.FrequentPeriod)
+					fmt.Fprintf(w, "%s\t%v\t%v", p.Dataset, p.AutoSnap, p.AutoPrune)
+					for _, tier := range snapshot.AllTiers() {
+						keep := "-"
+						if n, ok := p.Retention[tier]; ok {
+							keep = strconv.Itoa(n)
+							if tier == snapshot.TierFrequent && n > 0 {
+								keep += fmt.Sprintf("@%dm", p.FrequentPeriod)
+							}
+						}
+						fmt.Fprintf(w, "\t%s", keep)
 					}
-					fmt.Fprintf(w, "%s\t%v\t%v\t%s\t%d\t%d\t%d\t%d\t%d\n",
-						p.Dataset, p.AutoSnap, p.AutoPrune,
-						freq, p.HourlyCount, p.DailyCount,
-						p.WeeklyCount, p.MonthlyCount, p.YearlyCount)
+					fmt.Fprintln(w)
 				}
 			}
 			if err := w.Flush(); err != nil {
@@ -177,10 +182,10 @@ func listCmd() *cobra.Command {
 			for _, tier := range snapshot.AllTiers() {
 				snaps := grouped[tier]
 				for _, s := range snaps {
-					age := now.Sub(s.Parsed.Timestamp).Truncate(time.Minute)
+					age := now.Sub(s.Timestamp).Truncate(time.Minute)
 					fmt.Fprintf(w, "%s\t%s\t%s\t%s\n",
 						tier, s.Snapshot.SnapName,
-						s.Parsed.Timestamp.Format(time.RFC3339),
+						s.Timestamp.Format(time.RFC3339),
 						age.String())
 				}
 			}
@@ -203,7 +208,7 @@ func pruneCmd() *cobra.Command {
 			logger := newLogger(cfg.LogLevel)
 			client := zfs.NewClient(cfg.ZFSBinary)
 
-			engine := &policy.Engine{ZFS: client, Templates: cfg.Templates, Logger: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+			engine := &policy.Engine{ZFS: client, Logger: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 			p, err := engine.Resolve(args[0])
 			if err != nil {
 				return err
@@ -215,13 +220,7 @@ func pruneCmd() *cobra.Command {
 				Logger: logger,
 			}
 
-			retention := make(map[snapshot.Tier]int)
-			for _, tier := range snapshot.AllTiers() {
-				if count := p.RetentionFor(tier); count > 0 {
-					retention[tier] = count
-				}
-			}
-			_, err = mgr.Prune(args[0], retention, dryRun)
+			_, err = mgr.Prune(args[0], p.Retention, dryRun)
 			return err
 		},
 	}

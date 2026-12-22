@@ -86,23 +86,6 @@ Three points this configuration depends on. None has been tested against a real 
 
 Files in a snapshot keep the owner and permissions they had when it was taken. After an ownership change on the live files, older versions may be refused to Windows users.
 
-## Backward compatibility
-
-The naming refactor doesn't strand existing snapshots:
-
-- `ParseName` accepts both formats, and a new-format snapshot can serve several tiers:
-  - New: `zvolta_<timestamp>` → returns `Tier = ""`; tiers resolved via the `org.zvolta:tier` property, a comma-separated list
-  - Old: `zvolta_<tier>_<timestamp>` → returns `ParsedName` with tier from the name (current behavior)
-- `ListManaged` uses the name's tier when present, falls back to the property otherwise
-- No migration script needed; existing snapshots continue to be managed correctly until they age out of retention
-- Snapshots with old-format names do not match `shadow:format`, so they do not appear in Previous Versions
-
-## Scope of the refactor
-
-**Touched:** `internal/snapshot/`, `internal/zfs/zfs.go`, `DECISIONS.md`, and `daemon/` and `cmd/zvolta/` where they create and prune snapshots.
-
-**Not touched:** `scheduler/`, `config/`.
-
 ## What this decision does not cover
 
-The actual Samba `vfs_shadow_copy2` integration — writing a `zvolta samba-config` helper, integration-testing against a real Samba instance — is the next step after this refactor lands. It's tracked in priorities.md and will be its own implementation pass.
+The actual Samba `vfs_shadow_copy2` integration — writing a `zvolta samba-config` helper, integration-testing against a real Samba instance — is tracked in priorities.md.

@@ -1,6 +1,8 @@
 # Zvolta
 ### Automated ZFS snapshot management with Windows Previous Versions integration
 
+> The original project brief, kept for background. `DECISIONS.md` describes the current design.
+
 ## Project Identity
 - **Project Name:** Zvolta
 - **Author / Owner:** NickyDoes (Nick DeMarco)
@@ -67,7 +69,6 @@ Presents translated snapshot names to Samba's vfs_shadow_copy2 module. Windows c
 | `org.zvolta:snapshot-yearly` | Number of yearly snapshots to retain |
 | `org.zvolta:autosnap` | Enable/disable automatic snapshots |
 | `org.zvolta:autoprune` | Enable/disable automatic pruning |
-| `org.zvolta:samba-expose` | Enable/disable Samba shadow copy exposure |
 
 Properties inherit from parent datasets. Children override as needed.
 

@@ -1,154 +1,145 @@
 package policy
 
 import (
+	"bytes"
+	"log/slog"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/ndemarco/zvolta/internal/snapshot"
 	"github.com/ndemarco/zvolta/internal/zfs"
+	"github.com/ndemarco/zvolta/internal/zfs/zfstest"
 )
 
-type mockCommander struct {
-	outputs map[string]string
-}
-
-func (m *mockCommander) Run(args ...string) (string, error) {
-	key := ""
-	for i, a := range args {
-		if i > 0 {
-			key += " "
-		}
-		key += a
-	}
-	if out, ok := m.outputs[key]; ok {
-		return out, nil
-	}
-	return "", nil
-}
-
-func propsOutput() string {
-	return "org.zvolta:autosnap\ton\n" +
-		"org.zvolta:autoprune\ton\n" +
-		"org.zvolta:samba-expose\t-\n" +
-		"org.zvolta:snapshot-frequent\t12\n" +
-		"org.zvolta:snapshot-frequent-period\t5\n" +
-		"org.zvolta:snapshot-hourly\t24\n" +
-		"org.zvolta:snapshot-daily\t30\n" +
-		"org.zvolta:snapshot-weekly\t4\n" +
-		"org.zvolta:snapshot-monthly\t12\n" +
-		"org.zvolta:snapshot-yearly\t3\n"
+func fakeEngine(props map[string]string) (*Engine, *bytes.Buffer) {
+	var logs bytes.Buffer
+	fake := &zfstest.Fake{Datasets: map[string]map[string]string{"tank/data": props}}
+	return &Engine{
+		ZFS:    &zfs.Client{Cmd: fake},
+		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+	}, &logs
 }
 
 func TestResolve(t *testing.T) {
-	mock := &mockCommander{outputs: make(map[string]string)}
-	allProps := AllProperties()
-	propList := ""
-	for i, p := range allProps {
-		if i > 0 {
-			propList += ","
-		}
-		propList += p
-	}
-	mock.outputs["get -H -o property,value "+propList+" tank/data"] = propsOutput()
-
-	engine := &Engine{ZFS: &zfs.Client{Cmd: mock}}
-	p, err := engine.Resolve("tank/data")
+	e, logs := fakeEngine(map[string]string{
+		"org.zvolta:autosnap":                 "on",
+		"org.zvolta:autoprune":                "on",
+		"org.zvolta:snapshot-frequent":        "12",
+		"org.zvolta:snapshot-frequent-period": "5",
+		"org.zvolta:snapshot-hourly":          "24",
+		"org.zvolta:snapshot-daily":           "0",
+	})
+	p, err := e.Resolve("tank/data")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatal(err)
+	}
+	want := Policy{
+		Dataset:        "tank/data",
+		AutoSnap:       true,
+		AutoPrune:      true,
+		FrequentPeriod: 5,
+		// 0 is a count. The unset tiers have none.
+		Retention: map[snapshot.Tier]int{
+			snapshot.TierFrequent: 12, snapshot.TierHourly: 24, snapshot.TierDaily: 0,
+		},
+	}
+	if !reflect.DeepEqual(p, want) {
+		t.Errorf("policy = %+v, want %+v", p, want)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("unexpected log output: %s", logs)
 	}
 
-	if !p.AutoSnap {
-		t.Error("autosnap should be true")
-	}
-	if !p.AutoPrune {
-		t.Error("autoprune should be true")
-	}
-	if p.FrequentCount != 12 {
-		t.Errorf("frequent = %d, want 12", p.FrequentCount)
-	}
-	if p.FrequentPeriod != 5 {
-		t.Errorf("frequent period = %d, want 5", p.FrequentPeriod)
-	}
-	if p.HourlyCount != 24 {
-		t.Errorf("hourly = %d, want 24", p.HourlyCount)
-	}
-	if p.DailyCount != 30 {
-		t.Errorf("daily = %d, want 30", p.DailyCount)
-	}
-	if p.WeeklyCount != 4 {
-		t.Errorf("weekly = %d, want 4", p.WeeklyCount)
-	}
-	if p.MonthlyCount != 12 {
-		t.Errorf("monthly = %d, want 12", p.MonthlyCount)
-	}
-	if p.YearlyCount != 3 {
-		t.Errorf("yearly = %d, want 3", p.YearlyCount)
-	}
-}
-
-func TestRetentionFor(t *testing.T) {
-	p := &Policy{
-		FrequentCount: 12,
-		HourlyCount:   24,
-		DailyCount:    30,
-		WeeklyCount:   4,
-		MonthlyCount:  12,
-		YearlyCount:   3,
-	}
-
-	tests := []struct {
-		tier snapshot.Tier
-		want int
-	}{
-		{snapshot.TierFrequent, 12},
-		{snapshot.TierHourly, 24},
-		{snapshot.TierDaily, 30},
-		{snapshot.TierWeekly, 4},
-		{snapshot.TierMonthly, 12},
-		{snapshot.TierYearly, 3},
-	}
-
-	for _, tt := range tests {
-		got := p.RetentionFor(tt.tier)
-		if got != tt.want {
-			t.Errorf("RetentionFor(%s) = %d, want %d", tt.tier, got, tt.want)
+	for tier, want := range map[snapshot.Tier]bool{
+		snapshot.TierHourly: true, snapshot.TierDaily: false, snapshot.TierWeekly: false,
+	} {
+		if got := p.TakesSnapshots(tier); got != want {
+			t.Errorf("TakesSnapshots(%s) = %v, want %v", tier, got, want)
 		}
 	}
-}
-
-func TestIsEnabled(t *testing.T) {
-	p := &Policy{
-		AutoSnap:       true,
-		FrequentCount:  12,
-		FrequentPeriod: 5,
-		HourlyCount:    24,
-		DailyCount:     0, // disabled
-	}
-
-	if !p.IsEnabled(snapshot.TierFrequent) {
-		t.Error("frequent should be enabled")
-	}
-	if !p.IsEnabled(snapshot.TierHourly) {
-		t.Error("hourly should be enabled")
-	}
-	if p.IsEnabled(snapshot.TierDaily) {
-		t.Error("daily should not be enabled (count=0)")
-	}
-
-	// AutoSnap off disables everything
 	p.AutoSnap = false
-	if p.IsEnabled(snapshot.TierHourly) {
-		t.Error("hourly should not be enabled when autosnap=off")
+	if p.TakesSnapshots(snapshot.TierHourly) {
+		t.Error("no tier should take snapshots when autosnap is off")
 	}
 }
 
-func TestFrequentRequiresMinPeriod(t *testing.T) {
-	p := &Policy{
-		AutoSnap:       true,
-		FrequentCount:  12,
-		FrequentPeriod: 3, // too low
+func TestInvalidValueAffectsOnlyItsSetting(t *testing.T) {
+	hasNo := func(tier snapshot.Tier) func(Policy) bool {
+		return func(p Policy) bool { _, set := p.Retention[tier]; return !set }
 	}
+	for _, tt := range []struct {
+		prop, value string
+		check       func(Policy) bool
+	}{
+		{"snapshot-daily", "thirty", hasNo(snapshot.TierDaily)},
+		{"snapshot-daily", "-5", hasNo(snapshot.TierDaily)},
+		{"snapshot-frequent-period", "3", hasNo(snapshot.TierFrequent)},
+		{"snapshot-frequent-period", "five", hasNo(snapshot.TierFrequent)},
+		{"schedule-offset", "5 minutes", func(p Policy) bool { return p.ScheduleOffset == 0 }},
+		{"autoprune", "onn", func(p Policy) bool { return !p.AutoPrune }},
+	} {
+		t.Run(tt.prop+"="+tt.value, func(t *testing.T) {
+			props := map[string]string{
+				"org.zvolta:autosnap":                 "on",
+				"org.zvolta:snapshot-hourly":          "24",
+				"org.zvolta:snapshot-frequent":        "12",
+				"org.zvolta:snapshot-frequent-period": "5",
+			}
+			props["org.zvolta:"+tt.prop] = tt.value
+			e, logs := fakeEngine(props)
 
-	if p.IsEnabled(snapshot.TierFrequent) {
-		t.Error("frequent should not be enabled with period < 5")
+			p, err := e.Resolve("tank/data")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tt.check(p) {
+				t.Errorf("invalid value was used: %+v", p)
+			}
+			if !p.AutoSnap || p.Retention[snapshot.TierHourly] != 24 {
+				t.Errorf("other settings changed: %+v", p)
+			}
+			for _, want := range []string{"level=WARN", "tank/data", "org.zvolta:" + tt.prop, tt.value} {
+				if !strings.Contains(logs.String(), want) {
+					t.Errorf("log lacks %q: %s", want, logs)
+				}
+			}
+		})
+	}
+}
+
+func TestInvalidAutosnapWarns(t *testing.T) {
+	e, logs := fakeEngine(map[string]string{"org.zvolta:autosnap": "onn"})
+	policies, err := e.ResolveAll("tank/data")
+	if err != nil || len(policies) != 0 {
+		t.Errorf("got %v, %v; want no policies and no error", policies, err)
+	}
+	if !strings.Contains(logs.String(), "org.zvolta:autosnap") {
+		t.Errorf("no warning logged: %q", logs)
+	}
+}
+
+func TestWarnsOncePerBadValue(t *testing.T) {
+	props := map[string]string{"org.zvolta:autosnap": "on", "org.zvolta:snapshot-daily": "x"}
+	e, logs := fakeEngine(props)
+	resolve := func() {
+		t.Helper()
+		if _, err := e.Resolve("tank/data"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() int { return strings.Count(logs.String(), "level=WARN") }
+
+	resolve()
+	resolve()
+	if count() != 1 {
+		t.Errorf("same bad value: %d warnings, want 1", count())
+	}
+	props["org.zvolta:snapshot-daily"] = "7"
+	resolve()
+	props["org.zvolta:snapshot-daily"] = "x"
+	resolve()
+	if count() != 2 {
+		t.Errorf("bad value again after a fix: %d warnings, want 2", count())
 	}
 }

@@ -193,8 +193,8 @@ func TestIntegrationTickPrunes(t *testing.T) {
 
 	// Verify they're the newest two (12:00 and 13:00, not 10:00 and 11:00)
 	for _, s := range grouped[snapshot.TierHourly] {
-		if s.Parsed.Timestamp.Hour() < 12 {
-			t.Errorf("expected only newest snapshots to survive, got %v", s.Parsed.Timestamp)
+		if s.Timestamp.Hour() < 12 {
+			t.Errorf("expected only newest snapshots to survive, got %v", s.Timestamp)
 		}
 	}
 }

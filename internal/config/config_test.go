@@ -92,22 +92,12 @@ func TestLoadEmptyPrefix(t *testing.T) {
 	}
 }
 
-func TestLoadTemplateKeys(t *testing.T) {
-	load := func(key string) error {
-		path := filepath.Join(t.TempDir(), "test.toml")
-		content := "[templates.standard]\n" + key + " = \"24\"\n"
-		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-			t.Fatal(err)
-		}
-		_, err := Load(path)
-		return err
+func TestLoadRejectsUnknownSetting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.toml")
+	if err := os.WriteFile(path, []byte(`dataset = ["tank"]`), 0644); err != nil {
+		t.Fatal(err)
 	}
-	if err := load("snapshot-hourly"); err != nil {
-		t.Errorf("known key rejected: %v", err)
-	}
-	for _, key := range []string{"snapshot-hourley", "template"} {
-		if err := load(key); err == nil || !strings.Contains(err.Error(), key) {
-			t.Errorf("key %q: error = %v, want one naming the key", key, err)
-		}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "dataset") {
+		t.Errorf("error = %v, want one naming the unknown setting", err)
 	}
 }

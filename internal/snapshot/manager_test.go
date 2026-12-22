@@ -72,14 +72,19 @@ func TestPruneKeepsSnapshotWhileAnyTierNeedsIt(t *testing.T) {
 	wantNames(t, fake, "zvolta_2026-06-01T02-00-00Z", "zvolta_2026-06-02T00-00-00Z")
 }
 
-func TestPruneKeepsTierWithoutRetention(t *testing.T) {
+func TestPruneCountIsLiteral(t *testing.T) {
 	m, fake := fakeManager()
 	base := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-	mustCreate(t, m, base, TierHourly, TierWeekly)
-	mustCreate(t, m, base.Add(time.Hour), TierHourly)
+	mustCreate(t, m, base, TierHourly)
+	mustCreate(t, m, base.Add(time.Hour), TierHourly, TierDaily)
 
-	mustPrune(t, m, map[Tier]int{TierHourly: 1})
+	// No count: the tier's snapshots are left alone.
+	mustPrune(t, m, map[Tier]int{})
 	wantNames(t, fake, "zvolta_2026-06-01T00-00-00Z", "zvolta_2026-06-01T01-00-00Z")
+
+	// 0 keeps none, except the one another tier still needs.
+	mustPrune(t, m, map[Tier]int{TierHourly: 0, TierDaily: 1})
+	wantNames(t, fake, "zvolta_2026-06-01T01-00-00Z")
 }
 
 func TestPruneLeavesOtherSnapshotsAlone(t *testing.T) {
@@ -87,16 +92,17 @@ func TestPruneLeavesOtherSnapshotsAlone(t *testing.T) {
 	others := []string{
 		"autosnap_2026-06-01_00:00:00_hourly", // sanoid
 		"before-upgrade",                      // taken by hand
+		"zvolta_hourly_2026-05-01T00-00-00Z",  // Zvolta prefix, not a Zvolta name
 		"zvolta_before-upgrade",               // Zvolta prefix, not a Zvolta name
 		"zvolta_2026-05-01T00-00-00Z",         // Zvolta name, no tier property
 	}
 	for _, name := range others {
-		if err := m.ZFS.CreateSnapshot(ds, name); err != nil {
+		if err := m.ZFS.CreateSnapshot(ds, name, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// A tier list with one unknown entry must not be pruned on the known one.
-	if err := m.ZFS.CreateSnapshotWithProps(ds, "zvolta_2026-05-02T00-00-00Z",
+	if err := m.ZFS.CreateSnapshot(ds, "zvolta_2026-05-02T00-00-00Z",
 		map[string]string{TierProperty: "hourly,biweekly"}); err != nil {
 		t.Fatal(err)
 	}
@@ -106,25 +112,6 @@ func TestPruneLeavesOtherSnapshotsAlone(t *testing.T) {
 
 	mustPrune(t, m, map[Tier]int{TierHourly: 1})
 	wantNames(t, fake, append(others, "zvolta_2026-05-02T00-00-00Z", "zvolta_2026-06-01T01-00-00Z")...)
-}
-
-func TestPruneLegacyNamesUnderTheirTier(t *testing.T) {
-	m, fake := fakeManager()
-	for _, name := range []string{
-		"zvolta_daily_2026-05-30T00-00-00Z",
-		"zvolta_daily_2026-05-31T00-00-00Z",
-		"zvolta_hourly_2026-05-31T00-00-00Z",
-	} {
-		if err := m.ZFS.CreateSnapshot(ds, name); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mustCreate(t, m, time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), TierHourly, TierDaily)
-
-	// Old and new names count towards the same daily limit.
-	mustPrune(t, m, map[Tier]int{TierHourly: 5, TierDaily: 2})
-	wantNames(t, fake, "zvolta_daily_2026-05-31T00-00-00Z",
-		"zvolta_hourly_2026-05-31T00-00-00Z", "zvolta_2026-06-01T00-00-00Z")
 }
 
 func TestPruneDryRunDestroysNothing(t *testing.T) {

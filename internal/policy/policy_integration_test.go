@@ -68,19 +68,19 @@ func TestIntegrationResolve(t *testing.T) {
 	if !p.AutoPrune {
 		t.Error("autoprune should be true")
 	}
-	if p.HourlyCount != 24 {
-		t.Errorf("hourly = %d, want 24", p.HourlyCount)
+	if p.Retention[snapshot.TierHourly] != 24 {
+		t.Errorf("hourly = %d, want 24", p.Retention[snapshot.TierHourly])
 	}
-	if p.DailyCount != 30 {
-		t.Errorf("daily = %d, want 30", p.DailyCount)
+	if p.Retention[snapshot.TierDaily] != 30 {
+		t.Errorf("daily = %d, want 30", p.Retention[snapshot.TierDaily])
 	}
-	if p.FrequentCount != 12 {
-		t.Errorf("frequent = %d, want 12", p.FrequentCount)
+	if p.Retention[snapshot.TierFrequent] != 12 {
+		t.Errorf("frequent = %d, want 12", p.Retention[snapshot.TierFrequent])
 	}
 	if p.FrequentPeriod != 5 {
 		t.Errorf("frequent period = %d, want 5", p.FrequentPeriod)
 	}
-	if !p.IsEnabled(snapshot.TierHourly) {
+	if !p.TakesSnapshots(snapshot.TierHourly) {
 		t.Error("hourly should be enabled")
 	}
 }
@@ -108,8 +108,8 @@ func TestIntegrationInheritance(t *testing.T) {
 	if !p.AutoSnap {
 		t.Error("child should inherit autosnap=on")
 	}
-	if p.HourlyCount != 48 {
-		t.Errorf("child hourly = %d, want 48 (inherited)", p.HourlyCount)
+	if p.Retention[snapshot.TierHourly] != 48 {
+		t.Errorf("child hourly = %d, want 48 (inherited)", p.Retention[snapshot.TierHourly])
 	}
 
 	// Override on child
@@ -121,8 +121,8 @@ func TestIntegrationInheritance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve child after override: %v", err)
 	}
-	if p.HourlyCount != 12 {
-		t.Errorf("child hourly = %d, want 12 (overridden)", p.HourlyCount)
+	if p.Retention[snapshot.TierHourly] != 12 {
+		t.Errorf("child hourly = %d, want 12 (overridden)", p.Retention[snapshot.TierHourly])
 	}
 }
 
@@ -153,8 +153,8 @@ func TestIntegrationResolveAll(t *testing.T) {
 	for _, p := range policies {
 		if p.Dataset == testDataset {
 			found = true
-			if p.HourlyCount != 24 {
-				t.Errorf("child hourly = %d, want 24", p.HourlyCount)
+			if p.Retention[snapshot.TierHourly] != 24 {
+				t.Errorf("child hourly = %d, want 24", p.Retention[snapshot.TierHourly])
 			}
 		}
 	}

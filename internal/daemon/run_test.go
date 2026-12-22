@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -69,24 +70,37 @@ func TestRunLocksNotifiesAndWarnsWithoutDatasets(t *testing.T) {
 	}
 }
 
+// failFor fails every command that lists snapshots of one dataset.
+type failFor struct {
+	*zfstest.Fake
+	dataset string
+}
+
+func (f failFor) Run(args ...string) (string, error) {
+	if args[0] == "list" && args[len(args)-1] == f.dataset {
+		return "", errors.New("I/O error")
+	}
+	return f.Fake.Run(args...)
+}
+
 func TestTickContinuesPastBadDataset(t *testing.T) {
 	next := listenNotify(t)
 	fake := &zfstest.Fake{Datasets: map[string]map[string]string{
-		"tank/bad":  {"org.zvolta:autosnap": "on", "org.zvolta:template": "missing"},
+		"tank/bad":  {"org.zvolta:autosnap": "on"},
 		"tank/good": {"org.zvolta:autosnap": "on", "org.zvolta:snapshot-hourly": "24"},
 	}}
 	cfg := config.Defaults()
 	cfg.Datasets = []string{"tank"}
 	d := New(cfg, "", slog.New(slog.DiscardHandler))
-	d.ZFS.Cmd = fake
+	d.ZFS.Cmd = failFor{fake, "tank/bad"}
 
 	if err := d.tick(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)); err == nil {
-		t.Error("tick should report the dataset with an unknown template")
+		t.Error("tick should report the dataset whose snapshots cannot be listed")
 	}
 	if len(fake.Snapshots) != 1 || !strings.HasPrefix(fake.Snapshots[0].Name, "tank/good@") {
 		t.Errorf("snapshots = %v, want one of tank/good", fake.Names())
 	}
-	// A bad property is not a hang, so it must not make systemd restart Zvolta.
+	// One failing dataset is not a hang, so it must not make systemd restart Zvolta.
 	if got := next(); got != "WATCHDOG=1" {
 		t.Errorf("message = %q, want WATCHDOG=1", got)
 	}

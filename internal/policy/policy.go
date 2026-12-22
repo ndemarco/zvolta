@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,41 +17,31 @@ const propertyPrefix = "org.zvolta:"
 // minFrequentPeriodMinutes is the smallest allowed frequent snapshot interval.
 const minFrequentPeriodMinutes = 5
 
-// Property names (without the org.zvolta: prefix for internal use).
+// Property names, without the org.zvolta: prefix. Each tier also has a retention
+// count property, named by retentionProp.
 const (
 	PropAutoSnap       = "autosnap"
 	PropAutoPrune      = "autoprune"
-	PropSambaExpose    = "samba-expose"
-	PropTemplate       = "template"
 	PropScheduleOffset = "schedule-offset"
-	PropFrequent       = "snapshot-frequent"
 	PropFrequentPeriod = "snapshot-frequent-period"
-	PropHourly         = "snapshot-hourly"
-	PropDaily          = "snapshot-daily"
-	PropWeekly         = "snapshot-weekly"
-	PropMonthly        = "snapshot-monthly"
-	PropYearly         = "snapshot-yearly"
 )
 
-// IsTemplateKey reports whether key may appear in a policy template.
-func IsTemplateKey(key string) bool {
-	return key != PropTemplate && slices.Contains(shortProperties, key)
-}
-
-var shortProperties = []string{
-	PropAutoSnap, PropAutoPrune, PropSambaExpose,
-	PropTemplate, PropScheduleOffset,
-	PropFrequent, PropFrequentPeriod,
-	PropHourly, PropDaily, PropWeekly, PropMonthly, PropYearly,
+// retentionProp names the property that says how many snapshots a tier keeps,
+// for example "snapshot-hourly".
+func retentionProp(tier snapshot.Tier) string {
+	return "snapshot-" + string(tier)
 }
 
 // AllProperties returns all org.zvolta: property names (fully qualified).
 func AllProperties() []string {
-	full := make([]string, len(shortProperties))
-	for i, s := range shortProperties {
-		full[i] = propertyPrefix + s
+	props := []string{PropAutoSnap, PropAutoPrune, PropScheduleOffset, PropFrequentPeriod}
+	for _, tier := range snapshot.AllTiers() {
+		props = append(props, retentionProp(tier))
 	}
-	return full
+	for i := range props {
+		props[i] = propertyPrefix + props[i]
+	}
+	return props
 }
 
 // Policy holds the resolved snapshot policy for a single dataset.
@@ -61,63 +50,30 @@ type Policy struct {
 	AutoSnap       bool
 	AutoPrune      bool
 	ScheduleOffset time.Duration // per-dataset offset; zero means use global offset
-	FrequentCount  int
-	FrequentPeriod int // minutes
-	HourlyCount    int
-	DailyCount     int
-	WeeklyCount    int
-	MonthlyCount   int
-	YearlyCount    int
+	FrequentPeriod int           // minutes between frequent snapshots
+
+	// Retention is how many snapshots each tier keeps. 0 keeps none. A tier
+	// whose property is unset or invalid is absent: it takes no snapshots, and
+	// any it already has are left alone.
+	Retention map[snapshot.Tier]int
 }
 
-// RetentionFor returns the retention count for a given tier.
-func (p *Policy) RetentionFor(tier snapshot.Tier) int {
-	switch tier {
-	case snapshot.TierFrequent:
-		return p.FrequentCount
-	case snapshot.TierHourly:
-		return p.HourlyCount
-	case snapshot.TierDaily:
-		return p.DailyCount
-	case snapshot.TierWeekly:
-		return p.WeeklyCount
-	case snapshot.TierMonthly:
-		return p.MonthlyCount
-	case snapshot.TierYearly:
-		return p.YearlyCount
-	default:
-		return 0
-	}
-}
-
-// IsEnabled returns true if a tier has a non-zero retention count (and for
-// frequent, a valid period).
-func (p *Policy) IsEnabled(tier snapshot.Tier) bool {
-	if !p.AutoSnap {
-		return false
-	}
-	count := p.RetentionFor(tier)
-	if count <= 0 {
-		return false
-	}
-	if tier == snapshot.TierFrequent {
-		return p.FrequentPeriod >= minFrequentPeriodMinutes
-	}
-	return true
+// TakesSnapshots reports whether the policy calls for new snapshots of a tier.
+func (p *Policy) TakesSnapshots(tier snapshot.Tier) bool {
+	return p.AutoSnap && p.Retention[tier] > 0
 }
 
 // Engine resolves policies for datasets by reading ZFS custom properties.
 type Engine struct {
-	ZFS       *zfs.Client
-	Templates map[string]map[string]string // from server config; keyed by template name
-	Logger    *slog.Logger                 // for invalid property values; defaults to slog.Default()
+	ZFS    *zfs.Client
+	Logger *slog.Logger // for invalid property values; defaults to slog.Default()
 
 	// warned holds the last bad value reported per dataset and property, so a
 	// daemon that resolves policies every minute reports each one once.
 	warned map[string]string
 }
 
-// settings reads the effective property values of one dataset. An invalid value
+// settings reads the property values of one dataset. An invalid value
 // is reported and treated as unset, so it affects only its own setting.
 type settings struct {
 	engine  *Engine
@@ -170,15 +126,16 @@ func (s settings) bool(prop string) bool {
 	return false
 }
 
-func (s settings) count(prop string) int {
+// count reads a retention count. ok is false when it is unset or invalid.
+func (s settings) count(prop string) (n int, ok bool) {
 	v := s.get(prop)
 	n, err := strconv.Atoi(v)
 	if v != "" && (err != nil || n < 0) {
-		s.check(prop, "must be a whole number, 0 or more; tier disabled")
-		return 0
+		s.check(prop, "must be a whole number, 0 or more; treated as unset")
+		return 0, false
 	}
 	s.check(prop, "")
-	return n
+	return n, v != ""
 }
 
 func (s settings) offset() time.Duration {
@@ -192,64 +149,44 @@ func (s settings) offset() time.Duration {
 	return d
 }
 
-// frequent returns the frequent tier's count and period in minutes. The tier is
-// disabled when its period is unusable.
-func (s settings) frequent() (count, period int) {
-	count = s.count(PropFrequent)
-	if count == 0 {
-		return 0, 0
-	}
-	period, err := strconv.Atoi(s.get(PropFrequentPeriod))
-	if err != nil || period < minFrequentPeriodMinutes {
+// frequentPeriod reads the minutes between frequent snapshots.
+func (s settings) frequentPeriod() (minutes int, ok bool) {
+	minutes, err := strconv.Atoi(s.get(PropFrequentPeriod))
+	if err != nil || minutes < minFrequentPeriodMinutes {
 		s.check(PropFrequentPeriod, fmt.Sprintf(
-			"must be a whole number of minutes, %d or more; frequent tier disabled", minFrequentPeriodMinutes))
-		return 0, 0
+			"must be a whole number of minutes, %d or more; no frequent snapshots will be taken", minFrequentPeriodMinutes))
+		return 0, false
 	}
 	s.check(PropFrequentPeriod, "")
-	return count, period
+	return minutes, true
 }
 
 // Resolve reads ZFS properties for a dataset and returns its effective policy.
 // ZFS handles property inheritance natively — child datasets inherit parent
 // properties unless overridden. We just read the effective value.
-//
-// If org.zvolta:template is set, the named template (from Engine.Templates)
-// provides baseline values. Dataset-level ZFS properties override the template.
 func (e *Engine) Resolve(dataset string) (Policy, error) {
 	props, err := e.ZFS.GetProperties(dataset, AllProperties())
 	if err != nil {
 		return Policy{}, fmt.Errorf("reading properties for %s: %w", dataset, err)
 	}
 
-	// Build effective props: template baseline overridden by dataset ZFS properties.
-	effective := make(map[string]string, len(props))
-	templateName := strings.TrimSpace(props[propertyPrefix+PropTemplate])
-	if templateName != "" && templateName != "-" {
-		tmpl, ok := e.Templates[templateName]
-		if !ok {
-			return Policy{}, fmt.Errorf("dataset %s references unknown template %q", dataset, templateName)
+	s := settings{engine: e, dataset: dataset, values: props}
+	p := Policy{
+		Dataset:        dataset,
+		AutoSnap:       s.bool(PropAutoSnap),
+		AutoPrune:      s.bool(PropAutoPrune),
+		ScheduleOffset: s.offset(),
+		Retention:      make(map[snapshot.Tier]int),
+	}
+	for _, tier := range snapshot.AllTiers() {
+		n, ok := s.count(retentionProp(tier))
+		if ok && n > 0 && tier == snapshot.TierFrequent {
+			p.FrequentPeriod, ok = s.frequentPeriod()
 		}
-		for shortKey, val := range tmpl {
-			effective[propertyPrefix+shortKey] = val
+		if ok {
+			p.Retention[tier] = n
 		}
 	}
-	for k, v := range props {
-		if v != "-" && v != "" {
-			effective[k] = v
-		}
-	}
-
-	p := Policy{Dataset: dataset}
-	s := settings{engine: e, dataset: dataset, values: effective}
-	p.AutoSnap = s.bool(PropAutoSnap)
-	p.AutoPrune = s.bool(PropAutoPrune)
-	p.FrequentCount, p.FrequentPeriod = s.frequent()
-	p.HourlyCount = s.count(PropHourly)
-	p.DailyCount = s.count(PropDaily)
-	p.WeeklyCount = s.count(PropWeekly)
-	p.MonthlyCount = s.count(PropMonthly)
-	p.YearlyCount = s.count(PropYearly)
-	p.ScheduleOffset = s.offset()
 	return p, nil
 }
 
@@ -279,30 +216,4 @@ func (e *Engine) ResolveAll(rootDataset string) ([]Policy, error) {
 	}
 
 	return policies, errors.Join(errs...)
-}
-
-// String returns a human-readable summary of the policy.
-func (p *Policy) String() string {
-	if !p.AutoSnap {
-		return fmt.Sprintf("%s: autosnap=off", p.Dataset)
-	}
-	parts := []string{fmt.Sprintf("%s: autosnap=on autoprune=%v", p.Dataset, p.AutoPrune)}
-	if p.FrequentCount > 0 {
-		parts = append(parts, fmt.Sprintf("frequent=%d@%dmin", p.FrequentCount, p.FrequentPeriod))
-	}
-	for _, tier := range []struct {
-		name  string
-		count int
-	}{
-		{"hourly", p.HourlyCount},
-		{"daily", p.DailyCount},
-		{"weekly", p.WeeklyCount},
-		{"monthly", p.MonthlyCount},
-		{"yearly", p.YearlyCount},
-	} {
-		if tier.count > 0 {
-			parts = append(parts, fmt.Sprintf("%s=%d", tier.name, tier.count))
-		}
-	}
-	return strings.Join(parts, " ")
 }
