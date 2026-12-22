@@ -95,6 +95,21 @@ func TestGetProperties(t *testing.T) {
 	}
 }
 
+func TestGetPropertiesRecursiveExcludesSnapshots(t *testing.T) {
+	mock := NewMockCommander()
+	mock.Outputs["get -H -r -t filesystem,volume -o name,value org.zvolta:autosnap tank"] =
+		"tank\ton\ntank/data\ton\n"
+	client := &Client{Cmd: mock}
+
+	got, err := client.GetPropertiesRecursive("tank", "org.zvolta:autosnap")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 2 || got["tank/data"] != "on" {
+		t.Errorf("got %v, want tank and tank/data", got)
+	}
+}
+
 func TestCreateSnapshot(t *testing.T) {
 	mock := NewMockCommander()
 	client := &Client{Cmd: mock}

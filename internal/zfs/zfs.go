@@ -104,9 +104,11 @@ func (c *Client) GetProperties(dataset string, properties []string) (map[string]
 }
 
 // GetPropertiesRecursive reads a property across a dataset and all its children.
-// Returns a map of dataset name to property value.
+// Returns a map of dataset name to property value. Snapshots are excluded: they
+// inherit user properties, so without the type filter each one would look like
+// a dataset with its own policy.
 func (c *Client) GetPropertiesRecursive(dataset, property string) (map[string]string, error) {
-	out, err := c.Cmd.Run("get", "-H", "-r", "-o", "name,value", property, dataset)
+	out, err := c.Cmd.Run("get", "-H", "-r", "-t", "filesystem,volume", "-o", "name,value", property, dataset)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +177,11 @@ func (c *Client) ListSnapshots(dataset string) ([]Snapshot, error) {
 		if len(parts) == 2 {
 			// ZFS creation property is a Unix timestamp when using -p, but we
 			// use the human-readable default for now. Parse with reference formats.
-			snap.Creation, _ = parseZFSTime(strings.TrimSpace(parts[1]))
+			t, err := parseZFSTime(strings.TrimSpace(parts[1]))
+			if err != nil {
+				return nil, fmt.Errorf("parsing creation time for %s: %w", fullName, err)
+			}
+			snap.Creation = t
 		}
 		snaps = append(snaps, snap)
 	}
