@@ -33,6 +33,29 @@ func ParseTier(s string) (Tier, error) {
 	}
 }
 
+// FormatTiers renders tiers as the org.zvolta:tier property value.
+func FormatTiers(tiers []Tier) string {
+	parts := make([]string, len(tiers))
+	for i, t := range tiers {
+		parts[i] = string(t)
+	}
+	return strings.Join(parts, ",")
+}
+
+// ParseTiers reads an org.zvolta:tier property value. Any invalid entry is an
+// error.
+func ParseTiers(s string) ([]Tier, error) {
+	var tiers []Tier
+	for _, part := range strings.Split(s, ",") {
+		t, err := ParseTier(part)
+		if err != nil {
+			return nil, err
+		}
+		tiers = append(tiers, t)
+	}
+	return tiers, nil
+}
+
 // TimestampFormat is the ISO 8601 format used in snapshot names.
 // Colons are replaced with hyphens because ZFS snapshot names cannot contain colons.
 const TimestampFormat = "2006-01-02T15-04-05Z"
@@ -60,6 +83,7 @@ type ParsedName struct {
 // ParseName extracts components from a snapshot name. Accepts both formats:
 //   - New: prefix + timestamp           (e.g. "zvolta_2026-03-05T14-00-00Z")
 //   - Legacy: prefix + tier + "_" + ts  (e.g. "zvolta_hourly_2026-03-05T14-00-00Z")
+//
 // Returns an error if the name doesn't have the given prefix or if neither
 // format produces a valid timestamp.
 func ParseName(name, prefix string) (ParsedName, error) {

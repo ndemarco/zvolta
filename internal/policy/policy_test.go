@@ -29,7 +29,6 @@ func propsOutput() string {
 	return "org.zvolta:autosnap\ton\n" +
 		"org.zvolta:autoprune\ton\n" +
 		"org.zvolta:samba-expose\t-\n" +
-		"org.zvolta:naming-algorithm\t-\n" +
 		"org.zvolta:snapshot-frequent\t12\n" +
 		"org.zvolta:snapshot-frequent-period\t5\n" +
 		"org.zvolta:snapshot-hourly\t24\n" +
