@@ -112,6 +112,16 @@ func (m *Manager) LastSnapshotTimes(dataset string) (map[Tier]time.Time, error) 
 	return result, nil
 }
 
+// Needed returns the snapshots a tier needs, given all that serve it, oldest
+// first: its newest retention[tier], or all of them if the tier is absent from
+// retention. The rest may still exist because another tier needs them.
+func Needed(tier Tier, snaps []ManagedSnapshot, retention map[Tier]int) []ManagedSnapshot {
+	if keep, ok := retention[tier]; ok && len(snaps) > keep {
+		return snaps[len(snaps)-keep:]
+	}
+	return snaps
+}
+
 // Prune destroys the snapshots that no tier needs any more and returns their
 // names. Each tier needs its newest retention[tier] snapshots, so a count of 0
 // needs none. A tier that is absent from retention keeps everything, so a
@@ -125,10 +135,7 @@ func (m *Manager) Prune(dataset string, retention map[Tier]int, dryRun bool) ([]
 
 	needed := make(map[string]bool)
 	for tier, tierSnaps := range groupByTier(snaps) {
-		if keep, ok := retention[tier]; ok && len(tierSnaps) > keep {
-			tierSnaps = tierSnaps[len(tierSnaps)-keep:]
-		}
-		for _, s := range tierSnaps {
+		for _, s := range Needed(tier, tierSnaps, retention) {
 			needed[s.Snapshot.Name] = true
 		}
 	}
