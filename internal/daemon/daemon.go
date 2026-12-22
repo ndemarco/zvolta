@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -200,15 +201,11 @@ func (d *Daemon) processDataset(p *policy.Policy, now time.Time) error {
 
 	dueTiers := d.Scheduler.Due(p, now, lastSnaps)
 
-	for _, tier := range dueTiers {
-		if err := d.Snapshots.Create(p.Dataset, tier, now); err != nil {
-			d.Logger.Error("snapshot creation failed",
-				"dataset", p.Dataset,
-				"tier", string(tier),
-				"error", err,
-			)
-			continue
-		}
+	// One snapshot serves every tier due at this instant. A failure does not
+	// stop pruning, which may be what frees the space the next attempt needs.
+	var createErr error
+	if len(dueTiers) > 0 {
+		createErr = d.Snapshots.Create(p.Dataset, dueTiers, now)
 	}
 
 	// Prune if autoprune is enabled
@@ -219,10 +216,10 @@ func (d *Daemon) processDataset(p *policy.Policy, now time.Time) error {
 				retention[tier] = count
 			}
 		}
-		if err := d.Snapshots.PruneAll(p.Dataset, retention, false); err != nil {
-			return fmt.Errorf("pruning %s: %w", p.Dataset, err)
+		if _, err := d.Snapshots.Prune(p.Dataset, retention, false); err != nil {
+			return errors.Join(createErr, fmt.Errorf("pruning %s: %w", p.Dataset, err))
 		}
 	}
 
-	return nil
+	return createErr
 }

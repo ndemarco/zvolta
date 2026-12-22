@@ -143,7 +143,7 @@ func snapCmd() *cobra.Command {
 				Prefix: cfg.SnapshotPrefix,
 				Logger: logger,
 			}
-			return mgr.Create(args[0], tier, time.Now())
+			return mgr.Create(args[0], []snapshot.Tier{tier}, time.Now())
 		},
 	}
 	cmd.Flags().String("tier", "hourly", "snapshot tier (frequent, hourly, daily, weekly, monthly, yearly)")
@@ -221,7 +221,8 @@ func pruneCmd() *cobra.Command {
 					retention[tier] = count
 				}
 			}
-			return mgr.PruneAll(args[0], retention, dryRun)
+			_, err = mgr.Prune(args[0], retention, dryRun)
+			return err
 		},
 	}
 	cmd.Flags().Bool("dry-run", false, "show what would be pruned without deleting")

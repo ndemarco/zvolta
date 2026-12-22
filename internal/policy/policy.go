@@ -17,25 +17,24 @@ const minFrequentPeriodMinutes = 5
 
 // Property names (without the org.zvolta: prefix for internal use).
 const (
-	PropAutoSnap        = "autosnap"
-	PropAutoPrune       = "autoprune"
-	PropSambaExpose     = "samba-expose"
-	PropNamingAlgorithm = "naming-algorithm"
-	PropTemplate        = "template"
-	PropScheduleOffset  = "schedule-offset"
-	PropFrequent        = "snapshot-frequent"
-	PropFrequentPeriod  = "snapshot-frequent-period"
-	PropHourly          = "snapshot-hourly"
-	PropDaily           = "snapshot-daily"
-	PropWeekly          = "snapshot-weekly"
-	PropMonthly         = "snapshot-monthly"
-	PropYearly          = "snapshot-yearly"
+	PropAutoSnap       = "autosnap"
+	PropAutoPrune      = "autoprune"
+	PropSambaExpose    = "samba-expose"
+	PropTemplate       = "template"
+	PropScheduleOffset = "schedule-offset"
+	PropFrequent       = "snapshot-frequent"
+	PropFrequentPeriod = "snapshot-frequent-period"
+	PropHourly         = "snapshot-hourly"
+	PropDaily          = "snapshot-daily"
+	PropWeekly         = "snapshot-weekly"
+	PropMonthly        = "snapshot-monthly"
+	PropYearly         = "snapshot-yearly"
 )
 
 // AllProperties returns all org.zvolta: property names (fully qualified).
 func AllProperties() []string {
 	short := []string{
-		PropAutoSnap, PropAutoPrune, PropSambaExpose, PropNamingAlgorithm,
+		PropAutoSnap, PropAutoPrune, PropSambaExpose,
 		PropTemplate, PropScheduleOffset,
 		PropFrequent, PropFrequentPeriod,
 		PropHourly, PropDaily, PropWeekly, PropMonthly, PropYearly,

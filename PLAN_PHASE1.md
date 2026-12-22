@@ -55,9 +55,9 @@ zvolta/
 - Validation: reject invalid combinations (e.g., frequent-period < 5 min)
 
 ### Step 5: Snapshot Naming (Phase 1)
-- Format: `zvolta_{tier}_{ISO8601}` (e.g., `zvolta_hourly_2026-03-05T14-00-00Z`)
+- Format: `zvolta_{ISO8601}` (e.g., `zvolta_2026-03-05T14-00-00Z`), tiers in the `org.zvolta:tier` property (D18)
 - Encodes: ownership prefix + tier + sortable timestamp (D9)
-- Phase 2 adds a deterministic translation layer to produce Samba-compatible names from these
+- Phase 2 has Samba read these names directly
 
 ### Step 6: Scheduler (`internal/scheduler/`)
 - Tick-based loop evaluating each dataset's policy

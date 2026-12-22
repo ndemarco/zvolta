@@ -50,10 +50,8 @@ func TestIntegrationCreateAndList(t *testing.T) {
 	now := time.Date(2025, 1, 1, 10, 0, 0, 0, time.UTC)
 
 	tiers := []Tier{TierHourly, TierDaily}
-	for _, tier := range tiers {
-		if err := mgr.Create(testDataset, tier, now); err != nil {
-			t.Fatalf("Create %s: %v", tier, err)
-		}
+	if err := mgr.Create(testDataset, tiers, now); err != nil {
+		t.Fatalf("Create: %v", err)
 	}
 
 	grouped, err := mgr.ListManaged(testDataset)
@@ -69,7 +67,7 @@ func TestIntegrationCreateAndList(t *testing.T) {
 		}
 		found := false
 		for _, s := range snaps {
-			if s.Parsed.Tier == tier && s.Parsed.Timestamp.Equal(now) {
+			if s.Parsed.Timestamp.Equal(now) {
 				found = true
 			}
 		}
@@ -89,7 +87,7 @@ func TestIntegrationPrune(t *testing.T) {
 	base := time.Date(2025, 2, 1, 10, 0, 0, 0, time.UTC)
 	for i := 0; i < 5; i++ {
 		ts := base.Add(time.Duration(i) * time.Hour)
-		if err := mgr.Create(testDataset, TierHourly, ts); err != nil {
+		if err := mgr.Create(testDataset, []Tier{TierHourly}, ts); err != nil {
 			t.Fatalf("Create: %v", err)
 		}
 	}
@@ -102,7 +100,7 @@ func TestIntegrationPrune(t *testing.T) {
 		t.Fatalf("expected 5 hourly snapshots, got %d", len(grouped[TierHourly]))
 	}
 
-	removed, err := mgr.Prune(testDataset, TierHourly, 2, false)
+	removed, err := mgr.Prune(testDataset, map[Tier]int{TierHourly: 2}, false)
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
@@ -135,12 +133,12 @@ func TestIntegrationDryRun(t *testing.T) {
 	base := time.Date(2025, 3, 1, 20, 0, 0, 0, time.UTC)
 	for i := 0; i < 3; i++ {
 		ts := base.Add(time.Duration(i) * time.Hour)
-		if err := mgr.Create(testDataset, TierDaily, ts); err != nil {
+		if err := mgr.Create(testDataset, []Tier{TierDaily}, ts); err != nil {
 			t.Fatalf("Create: %v", err)
 		}
 	}
 
-	removed, err := mgr.Prune(testDataset, TierDaily, 1, true)
+	removed, err := mgr.Prune(testDataset, map[Tier]int{TierDaily: 1}, true)
 	if err != nil {
 		t.Fatalf("Prune dry-run: %v", err)
 	}
@@ -157,6 +155,60 @@ func TestIntegrationDryRun(t *testing.T) {
 	}
 }
 
+func TestIntegrationCreateSetsTierProperty(t *testing.T) {
+	requirePool(t, testPool)
+	mgr := testManager()
+	cleanSnapshots(t, mgr)
+	defer cleanSnapshots(t, mgr)
+
+	now := time.Date(2025, 5, 1, 12, 0, 0, 0, time.UTC)
+	if err := mgr.Create(testDataset, []Tier{TierHourly}, now); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	tierProps, err := mgr.ZFS.GetSnapshotProperty(testDataset, TierProperty)
+	if err != nil {
+		t.Fatalf("GetSnapshotProperty: %v", err)
+	}
+	expectedName := testDataset + "@" + FormatName(mgr.Prefix, now)
+	got := tierProps[expectedName]
+	if got != string(TierHourly) {
+		t.Errorf("tier property for %s = %q, want %q", expectedName, got, string(TierHourly))
+	}
+}
+
+func TestIntegrationListManagedHandlesLegacyNames(t *testing.T) {
+	requirePool(t, testPool)
+	mgr := testManager()
+	cleanSnapshots(t, mgr)
+	defer cleanSnapshots(t, mgr)
+
+	// Create a snapshot with the legacy name format directly via ZFS, no tier
+	// property — simulates a snapshot created by an older zvolta build.
+	legacyName := "zvolta_daily_2025-07-04T00-00-00Z"
+	if err := mgr.ZFS.CreateSnapshot(testDataset, legacyName); err != nil {
+		t.Fatalf("CreateSnapshot legacy: %v", err)
+	}
+
+	// Also create one new-format snapshot via the manager.
+	now := time.Date(2025, 7, 4, 14, 0, 0, 0, time.UTC)
+	if err := mgr.Create(testDataset, []Tier{TierHourly}, now); err != nil {
+		t.Fatalf("Create new: %v", err)
+	}
+
+	grouped, err := mgr.ListManaged(testDataset)
+	if err != nil {
+		t.Fatalf("ListManaged: %v", err)
+	}
+
+	if len(grouped[TierDaily]) != 1 {
+		t.Errorf("expected 1 daily (legacy), got %d", len(grouped[TierDaily]))
+	}
+	if len(grouped[TierHourly]) != 1 {
+		t.Errorf("expected 1 hourly (new format), got %d", len(grouped[TierHourly]))
+	}
+}
+
 func TestIntegrationLastSnapshotTimes(t *testing.T) {
 	requirePool(t, testPool)
 	mgr := testManager()
@@ -166,14 +218,11 @@ func TestIntegrationLastSnapshotTimes(t *testing.T) {
 	ts1 := time.Date(2025, 4, 1, 8, 0, 0, 0, time.UTC)
 	ts2 := time.Date(2025, 4, 1, 9, 0, 0, 0, time.UTC)
 
-	if err := mgr.Create(testDataset, TierHourly, ts1); err != nil {
-		t.Fatalf("Create hourly ts1: %v", err)
+	if err := mgr.Create(testDataset, []Tier{TierHourly, TierDaily}, ts1); err != nil {
+		t.Fatalf("Create ts1: %v", err)
 	}
-	if err := mgr.Create(testDataset, TierHourly, ts2); err != nil {
+	if err := mgr.Create(testDataset, []Tier{TierHourly}, ts2); err != nil {
 		t.Fatalf("Create hourly ts2: %v", err)
-	}
-	if err := mgr.Create(testDataset, TierDaily, ts1); err != nil {
-		t.Fatalf("Create daily ts1: %v", err)
 	}
 
 	times, err := mgr.LastSnapshotTimes(testDataset)

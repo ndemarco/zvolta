@@ -42,7 +42,7 @@ configs/             Example config files
 ## Key Conventions
 
 - **ZFS interaction:** Shell out to `zfs` CLI via `os/exec`. No CGO, no `go-libzfs`. (D1)
-- **Snapshot names:** `{prefix}{tier}_{ISO8601}` e.g., `zvolta_hourly_2026-03-05T14-00-00Z` (D9)
+- **Snapshot names:** `{prefix}{ISO8601}` e.g., `zvolta_2026-03-05T14-00-00Z`; tiers are a comma-separated list in the snapshot's `org.zvolta:tier` property (D18)
 - **Logging:** stdout only via `log/slog`. systemd journal captures output. (D13)
 - **Scheduling:** Clock-aligned with configurable offset, 1-minute minimum tick. (D4, D12)
 - **Retention:** Count-based per tier. (D3)
