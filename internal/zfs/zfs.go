@@ -2,8 +2,10 @@ package zfs
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,8 +18,15 @@ type Commander interface {
 
 // CLI implements Commander by calling the zfs binary.
 type CLI struct {
-	Binary string // path to zfs binary, defaults to "zfs"
+	Binary  string        // path to zfs binary, defaults to "zfs"
+	Timeout time.Duration // limit for one command, defaults to DefaultTimeout
 }
+
+// DefaultTimeout is how long one zfs command may run before it is killed.
+const DefaultTimeout = 60 * time.Second
+
+// killGrace is how long to wait for a killed command to exit.
+const killGrace = 2 * time.Second
 
 func (c *CLI) binary() string {
 	if c.Binary != "" {
@@ -27,14 +36,35 @@ func (c *CLI) binary() string {
 }
 
 func (c *CLI) Run(args ...string) (string, error) {
-	cmd := exec.Command(c.binary(), args...)
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, c.binary(), args...)
+	cmd.WaitDelay = killGrace
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("zfs %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+
+	// Wait in the background: a zfs process blocked inside the kernel, for
+	// example on a suspended pool, does not exit even when killed.
+	done := make(chan error, 1)
+	go func() { done <- cmd.Run() }()
+	select {
+	case err := <-done:
+		if err != nil && ctx.Err() != nil {
+			return "", fmt.Errorf("zfs %s: killed after %s: %w", strings.Join(args, " "), timeout, err)
+		}
+		if err != nil {
+			return "", fmt.Errorf("zfs %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		}
+		return stdout.String(), nil
+	case <-time.After(timeout + 2*killGrace):
+		return "", fmt.Errorf("zfs %s: still running %s after being killed", strings.Join(args, " "), 2*killGrace)
 	}
-	return stdout.String(), nil
 }
 
 // Dataset represents a ZFS dataset.
@@ -188,7 +218,7 @@ func (c *Client) DestroySnapshot(dataset, snapName string) error {
 // ListSnapshots lists snapshots for a dataset, optionally filtered by a name prefix.
 // Results are sorted by creation time (ZFS default).
 func (c *Client) ListSnapshots(dataset string) ([]Snapshot, error) {
-	out, err := c.Cmd.Run("list", "-H", "-o", "name,creation", "-t", "snapshot",
+	out, err := c.Cmd.Run("list", "-H", "-p", "-o", "name,creation", "-t", "snapshot",
 		"-s", "creation", "-r", "-d", "1", dataset)
 	if err != nil {
 		return nil, err
@@ -210,13 +240,12 @@ func (c *Client) ListSnapshots(dataset string) ([]Snapshot, error) {
 			SnapName: fullName[atIdx+1:],
 		}
 		if len(parts) == 2 {
-			// ZFS creation property is a Unix timestamp when using -p, but we
-			// use the human-readable default for now. Parse with reference formats.
-			t, err := parseZFSTime(strings.TrimSpace(parts[1]))
+			// With -p, creation is a Unix timestamp.
+			sec, err := strconv.ParseInt(parts[1], 10, 64)
 			if err != nil {
 				return nil, fmt.Errorf("parsing creation time for %s: %w", fullName, err)
 			}
-			snap.Creation = t
+			snap.Creation = time.Unix(sec, 0).UTC()
 		}
 		snaps = append(snaps, snap)
 	}
@@ -229,22 +258,4 @@ func splitLines(s string) []string {
 		return nil
 	}
 	return strings.Split(s, "\n")
-}
-
-// parseZFSTime tries to parse ZFS creation timestamps. ZFS outputs locale-dependent
-// date strings. Using -p flag gives Unix epoch which is more reliable.
-func parseZFSTime(s string) (time.Time, error) {
-	// Common ZFS formats
-	formats := []string{
-		"Mon Jan  2 15:04 2006",
-		"Mon Jan 2 15:04 2006",
-		time.UnixDate,
-		time.ANSIC,
-	}
-	for _, f := range formats {
-		if t, err := time.Parse(f, s); err == nil {
-			return t, nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("cannot parse ZFS time: %q", s)
 }

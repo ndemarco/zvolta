@@ -38,9 +38,9 @@ func (f *Fake) Run(args ...string) (string, error) {
 		return "", f.snapshot(args[1:len(args)-1], target)
 	case args[0] == "destroy":
 		return "", f.destroy(target)
-	case strings.HasPrefix(joined, "list ") && strings.Contains(joined, "-o name,creation -t snapshot"):
+	case strings.HasPrefix(joined, "list -H -p -o name,creation -t snapshot "):
 		return f.each(target, func(s Snapshot) string {
-			return s.Name + "\tThu Jan  1 00:00 2026\n"
+			return s.Name + "\t1767225600\n"
 		}), nil
 	case strings.HasPrefix(joined, "get -H -t snapshot -r -d 1 -o name,value "):
 		prop := args[len(args)-2]

@@ -5,6 +5,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/ndemarco/zvolta/internal/policy"
 	toml "github.com/pelletier/go-toml/v2"
 )
 
@@ -85,6 +86,13 @@ func (c *Config) validate() error {
 	}
 	if c.SnapshotPrefix == "" {
 		return fmt.Errorf("snapshot_prefix cannot be empty")
+	}
+	for name, tmpl := range c.Templates {
+		for key := range tmpl {
+			if !policy.IsTemplateKey(key) {
+				return fmt.Errorf("template %q has unknown key %q", name, key)
+			}
+		}
 	}
 	return nil
 }

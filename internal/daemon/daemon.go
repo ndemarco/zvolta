@@ -39,6 +39,7 @@ func New(cfg config.Config, configFile string, logger *slog.Logger) *Daemon {
 		Policy: &policy.Engine{
 			ZFS:       client,
 			Templates: cfg.Templates,
+			Logger:    logger,
 		},
 		Scheduler: &scheduler.Schedule{Offset: cfg.ScheduleOffset.Duration},
 		Snapshots: &snapshot.Manager{
@@ -72,22 +73,40 @@ func (d *Daemon) reload() {
 	d.Config = cfg
 	d.Scheduler.Offset = cfg.ScheduleOffset.Duration
 	d.Policy.Templates = cfg.Templates
+	d.warnIfNoDatasets()
 	d.Logger.Info("config reloaded",
 		"datasets", cfg.Datasets,
 		"offset", cfg.ScheduleOffset.Duration.String(),
 	)
 }
 
-const lockDir = "/var/run/zvolta"
+// warnIfNoDatasets reports a config that leaves the daemon with nothing to do.
+func (d *Daemon) warnIfNoDatasets() {
+	if len(d.Config.Datasets) == 0 {
+		d.Logger.Warn("no datasets configured, so no snapshots will be taken", "config", d.ConfigFile)
+	}
+}
+
+// lockDir returns the directory for the PID file. systemd sets
+// RUNTIME_DIRECTORY from RuntimeDirectory= in the unit. A daemon started by
+// hand uses the same path, so it cannot run alongside the service.
+func lockDir() string {
+	if dir := os.Getenv("RUNTIME_DIRECTORY"); dir != "" {
+		return dir
+	}
+	return "/run/zvolta"
+}
+
 const lockFile = "zvolta.pid"
 
 // acquireLock writes a PID file and returns a cleanup function. Returns an
 // error if another instance is running.
 func acquireLock() (func(), error) {
-	if err := os.MkdirAll(lockDir, 0755); err != nil {
+	dir := lockDir()
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, fmt.Errorf("creating lock dir: %w", err)
 	}
-	path := filepath.Join(lockDir, lockFile)
+	path := filepath.Join(dir, lockFile)
 
 	// Check for existing lock
 	if data, err := os.ReadFile(path); err == nil {
@@ -132,6 +151,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		"offset", d.Config.ScheduleOffset.Duration.String(),
 	)
 
+	d.warnIfNoDatasets()
+	d.notify("READY=1")
+
 	// Run immediately on start, then tick every minute
 	if err := d.tick(time.Now()); err != nil {
 		d.Logger.Error("tick failed", "error", err)
@@ -169,6 +191,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 // tick runs one cycle: resolve policies, create due snapshots, prune.
 // Continues on per-dataset errors; returns the first error encountered so the
 // caller knows the tick was not fully successful.
+//
+// It pings the systemd watchdog after each dataset and at the end, even when
+// something failed: the watchdog restarts a daemon that hangs, and a restart
+// does not fix a bad property.
 func (d *Daemon) tick(now time.Time) error {
 	var firstErr error
 	for _, root := range d.Config.Datasets {
@@ -178,7 +204,6 @@ func (d *Daemon) tick(now time.Time) error {
 			if firstErr == nil {
 				firstErr = err
 			}
-			continue
 		}
 
 		for i := range policies {
@@ -188,8 +213,10 @@ func (d *Daemon) tick(now time.Time) error {
 					firstErr = err
 				}
 			}
+			d.notify("WATCHDOG=1")
 		}
 	}
+	d.notify("WATCHDOG=1")
 	return firstErr
 }
 

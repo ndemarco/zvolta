@@ -1,7 +1,10 @@
 package policy
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,16 +34,22 @@ const (
 	PropYearly         = "snapshot-yearly"
 )
 
+// IsTemplateKey reports whether key may appear in a policy template.
+func IsTemplateKey(key string) bool {
+	return key != PropTemplate && slices.Contains(shortProperties, key)
+}
+
+var shortProperties = []string{
+	PropAutoSnap, PropAutoPrune, PropSambaExpose,
+	PropTemplate, PropScheduleOffset,
+	PropFrequent, PropFrequentPeriod,
+	PropHourly, PropDaily, PropWeekly, PropMonthly, PropYearly,
+}
+
 // AllProperties returns all org.zvolta: property names (fully qualified).
 func AllProperties() []string {
-	short := []string{
-		PropAutoSnap, PropAutoPrune, PropSambaExpose,
-		PropTemplate, PropScheduleOffset,
-		PropFrequent, PropFrequentPeriod,
-		PropHourly, PropDaily, PropWeekly, PropMonthly, PropYearly,
-	}
-	full := make([]string, len(short))
-	for i, s := range short {
+	full := make([]string, len(shortProperties))
+	for i, s := range shortProperties {
 		full[i] = propertyPrefix + s
 	}
 	return full
@@ -101,6 +110,103 @@ func (p *Policy) IsEnabled(tier snapshot.Tier) bool {
 type Engine struct {
 	ZFS       *zfs.Client
 	Templates map[string]map[string]string // from server config; keyed by template name
+	Logger    *slog.Logger                 // for invalid property values; defaults to slog.Default()
+
+	// warned holds the last bad value reported per dataset and property, so a
+	// daemon that resolves policies every minute reports each one once.
+	warned map[string]string
+}
+
+// settings reads the effective property values of one dataset. An invalid value
+// is reported and treated as unset, so it affects only its own setting.
+type settings struct {
+	engine  *Engine
+	dataset string
+	values  map[string]string // full property name -> value
+}
+
+func (s settings) get(prop string) string {
+	v := strings.TrimSpace(s.values[propertyPrefix+prop])
+	if v == "-" {
+		return ""
+	}
+	return v
+}
+
+// check reports a bad value unless problem is empty.
+func (s settings) check(prop, problem string) {
+	e := s.engine
+	key := s.dataset + " " + prop
+	value := s.get(prop)
+	if problem == "" {
+		delete(e.warned, key)
+		return
+	}
+	if last, seen := e.warned[key]; seen && last == value {
+		return
+	}
+	if e.warned == nil {
+		e.warned = make(map[string]string)
+	}
+	e.warned[key] = value
+	logger := e.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Warn("ignoring invalid property value", "dataset", s.dataset,
+		"property", propertyPrefix+prop, "value", value, "problem", problem)
+}
+
+func (s settings) bool(prop string) bool {
+	switch strings.ToLower(s.get(prop)) {
+	case "on", "yes", "true":
+		s.check(prop, "")
+		return true
+	case "", "off", "no", "false":
+		s.check(prop, "")
+	default:
+		s.check(prop, "must be on or off; treated as off")
+	}
+	return false
+}
+
+func (s settings) count(prop string) int {
+	v := s.get(prop)
+	n, err := strconv.Atoi(v)
+	if v != "" && (err != nil || n < 0) {
+		s.check(prop, "must be a whole number, 0 or more; tier disabled")
+		return 0
+	}
+	s.check(prop, "")
+	return n
+}
+
+func (s settings) offset() time.Duration {
+	v := s.get(PropScheduleOffset)
+	d, err := time.ParseDuration(v)
+	if v != "" && err != nil {
+		s.check(PropScheduleOffset, "must be a duration such as 5m; using the global offset")
+		return 0
+	}
+	s.check(PropScheduleOffset, "")
+	return d
+}
+
+// frequent returns the frequent tier's count and period in minutes. The tier is
+// disabled when its period is unusable.
+func (s settings) frequent() (count, period int) {
+	count = s.count(PropFrequent)
+	if count == 0 {
+		return 0, 0
+	}
+	period, err := strconv.Atoi(s.get(PropFrequentPeriod))
+	if err != nil || period < minFrequentPeriodMinutes {
+		s.check(PropFrequentPeriod, fmt.Sprintf(
+			"must be a whole number of minutes, %d or more; frequent tier disabled", minFrequentPeriodMinutes))
+		return 0, 0
+	}
+	s.check(PropFrequentPeriod, "")
+	return count, period
 }
 
 // Resolve reads ZFS properties for a dataset and returns its effective policy.
@@ -134,26 +240,22 @@ func (e *Engine) Resolve(dataset string) (Policy, error) {
 	}
 
 	p := Policy{Dataset: dataset}
-	p.AutoSnap = parseBool(effective[propertyPrefix+PropAutoSnap])
-	p.AutoPrune = parseBool(effective[propertyPrefix+PropAutoPrune])
-	p.FrequentCount = parseInt(effective[propertyPrefix+PropFrequent])
-	p.FrequentPeriod = parseInt(effective[propertyPrefix+PropFrequentPeriod])
-	p.HourlyCount = parseInt(effective[propertyPrefix+PropHourly])
-	p.DailyCount = parseInt(effective[propertyPrefix+PropDaily])
-	p.WeeklyCount = parseInt(effective[propertyPrefix+PropWeekly])
-	p.MonthlyCount = parseInt(effective[propertyPrefix+PropMonthly])
-	p.YearlyCount = parseInt(effective[propertyPrefix+PropYearly])
-	p.ScheduleOffset, _ = parseDuration(effective[propertyPrefix+PropScheduleOffset])
-
-	if err := p.validate(); err != nil {
-		return p, fmt.Errorf("policy for %s: %w", dataset, err)
-	}
-
+	s := settings{engine: e, dataset: dataset, values: effective}
+	p.AutoSnap = s.bool(PropAutoSnap)
+	p.AutoPrune = s.bool(PropAutoPrune)
+	p.FrequentCount, p.FrequentPeriod = s.frequent()
+	p.HourlyCount = s.count(PropHourly)
+	p.DailyCount = s.count(PropDaily)
+	p.WeeklyCount = s.count(PropWeekly)
+	p.MonthlyCount = s.count(PropMonthly)
+	p.YearlyCount = s.count(PropYearly)
+	p.ScheduleOffset = s.offset()
 	return p, nil
 }
 
 // ResolveAll reads policies for a root dataset and all its children that have
-// autosnap enabled.
+// autosnap enabled. A dataset that cannot be resolved is left out and reported
+// in the error; the policies of the others are still returned.
 func (e *Engine) ResolveAll(rootDataset string) ([]Policy, error) {
 	// Check which datasets under this root have autosnap set
 	autosnaps, err := e.ZFS.GetPropertiesRecursive(rootDataset, propertyPrefix+PropAutoSnap)
@@ -162,55 +264,21 @@ func (e *Engine) ResolveAll(rootDataset string) ([]Policy, error) {
 	}
 
 	var policies []Policy
+	var errs []error
 	for ds, val := range autosnaps {
-		if !parseBool(val) {
+		s := settings{engine: e, dataset: ds, values: map[string]string{propertyPrefix + PropAutoSnap: val}}
+		if !s.bool(PropAutoSnap) {
 			continue
 		}
 		p, err := e.Resolve(ds)
 		if err != nil {
-			return nil, err
+			errs = append(errs, err)
+			continue
 		}
 		policies = append(policies, p)
 	}
 
-	return policies, nil
-}
-
-func (p *Policy) validate() error {
-	if p.FrequentCount > 0 && p.FrequentPeriod < minFrequentPeriodMinutes {
-		return fmt.Errorf("snapshot-frequent-period must be >= %d minutes when frequent snapshots are enabled; got %d",
-			minFrequentPeriodMinutes, p.FrequentPeriod)
-	}
-	return nil
-}
-
-func parseDuration(s string) (time.Duration, bool) {
-	s = strings.TrimSpace(s)
-	if s == "-" || s == "" {
-		return 0, false
-	}
-	d, err := time.ParseDuration(s)
-	if err != nil {
-		return 0, false
-	}
-	return d, true
-}
-
-func parseBool(s string) bool {
-	s = strings.TrimSpace(strings.ToLower(s))
-	return s == "on" || s == "yes" || s == "true"
-}
-
-func parseInt(s string) int {
-	s = strings.TrimSpace(s)
-	if s == "-" || s == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return 0
-	}
-	return n
+	return policies, errors.Join(errs...)
 }
 
 // String returns a human-readable summary of the policy.
