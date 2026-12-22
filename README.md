@@ -17,7 +17,7 @@ Existing tools like [SANoid](https://github.com/jimsalterjrs/sanoid) work, but t
 
 ## Status
 
-Under active development. Phase 1 (core snapshot management) is in progress.
+Under active development. Core snapshot management works. Windows Previous Versions support is planned.
 
 ## Quick Start
 
@@ -38,7 +38,7 @@ zvolta daemon --config /etc/zvolta/zvolta.toml
 Or manage snapshots directly:
 
 ```bash
-zvolta status              # Show managed datasets and policies
+zvolta status              # Show managed datasets, policies and newest snapshot ages
 zvolta snap pool/data      # Take a snapshot now
 zvolta list pool/data      # List snapshots
 zvolta prune pool/data     # Prune expired snapshots
@@ -49,6 +49,8 @@ zvolta prune pool/data     # Prune expired snapshots
 ### Server Config (TOML)
 
 Infrastructure-level settings: log level, schedule offset, snapshot name prefix, managed dataset roots. See [`configs/zvolta.toml.example`](configs/zvolta.toml.example) for a complete example.
+
+Set `metrics_dir` to write Prometheus metrics for node_exporter's textfile collector: the time of the newest snapshot and the snapshot count per dataset and tier, the last completed check, and an error count.
 
 ### Per-Dataset Policy (ZFS Properties)
 

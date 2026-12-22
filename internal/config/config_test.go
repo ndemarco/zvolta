@@ -28,6 +28,7 @@ zfs_binary = "/usr/sbin/zfs"
 log_level = "debug"
 schedule_offset = "5m"
 datasets = ["tank/data", "tank/home"]
+metrics_dir = "/var/lib/node_exporter/textfile"
 `
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.toml")
@@ -51,6 +52,9 @@ datasets = ["tank/data", "tank/home"]
 	}
 	if cfg.ScheduleOffset.Duration != 5*time.Minute {
 		t.Errorf("offset = %v, want %v", cfg.ScheduleOffset.Duration, 5*time.Minute)
+	}
+	if cfg.MetricsDir != "/var/lib/node_exporter/textfile" {
+		t.Errorf("metrics dir = %q", cfg.MetricsDir)
 	}
 	if len(cfg.Datasets) != 2 || cfg.Datasets[0] != "tank/data" {
 		t.Errorf("datasets = %v, want [tank/data tank/home]", cfg.Datasets)

@@ -21,10 +21,12 @@ StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=zvolta
 
-# Hardening. The daemon only reads its config, writes its lock file and runs the
-# zfs command, which needs /dev/zfs. PrivateDevices would hide that device.
+# Hardening. The daemon only reads its config, writes its lock file and
+# metrics, and runs the zfs command, which needs /dev/zfs. PrivateDevices would hide that device.
 NoNewPrivileges=yes
 ProtectSystem=strict
+# Default metrics_dir. The leading "-" makes it optional.
+ReadWritePaths=-/var/lib/node_exporter/textfile
 ProtectHome=read-only
 PrivateTmp=yes
 DevicePolicy=closed
