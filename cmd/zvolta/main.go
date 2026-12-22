@@ -87,7 +87,7 @@ func statusCmd() *cobra.Command {
 				return err
 			}
 			client := zfs.NewClient(cfg.ZFSBinary)
-			engine := &policy.Engine{ZFS: client, Templates: cfg.Templates}
+			engine := &policy.Engine{ZFS: client, Templates: cfg.Templates, Logger: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 
 			w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(w, "DATASET\tAUTOSNAP\tAUTOPRUNE\tFREQ\tHOURLY\tDAILY\tWEEKLY\tMONTHLY\tYEARLY")
@@ -203,7 +203,7 @@ func pruneCmd() *cobra.Command {
 			logger := newLogger(cfg.LogLevel)
 			client := zfs.NewClient(cfg.ZFSBinary)
 
-			engine := &policy.Engine{ZFS: client, Templates: cfg.Templates}
+			engine := &policy.Engine{ZFS: client, Templates: cfg.Templates, Logger: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 			p, err := engine.Resolve(args[0])
 			if err != nil {
 				return err

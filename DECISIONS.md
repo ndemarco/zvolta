@@ -235,3 +235,25 @@ A per-dataset translation spec, held in a ZFS property, defines how to determini
 **Supersedes:** D10 (deferred decision on Samba access path), and the tier-in-name format and translation layer in D9.
 
 Full analysis: `docs/p1-samba-decision.md`.
+
+---
+
+## D19: Invalid Configuration — Report It, Disable the Least, Delete Nothing
+
+**Decision:** An invalid ZFS property value logs one warning that names the dataset, the property and the value. It disables only its own setting: a bad retention count disables that tier, a bad `snapshot-frequent-period` disables the frequent tier, a bad `schedule-offset` falls back to the global offset. A dataset that references an unknown template is skipped, and the others are still processed. An unknown key in a `[templates.<name>]` block is a config error, and the daemon does not start.
+
+Snapshots of a disabled tier are kept, not pruned.
+
+**Rationale:**
+- A mistyped value must not stop snapshots for unrelated tiers or datasets.
+- A typo and a deliberate `0` look the same to pruning. Keeping snapshots costs space, which can be recovered; deleting them loses rollback points, which cannot. To remove them, use `zfs destroy`.
+
+---
+
+## D20: Hang Detection — Command Timeout and systemd Watchdog
+
+**Decision:** Each `zfs` command is killed after 60 seconds. The unit is `Type=notify` with `WatchdogSec=5min`. The daemon pings the watchdog after each dataset and after each tick, including ticks that reported errors.
+
+**Rationale:**
+- A killed `zfs` process can stay blocked in the kernel, for example on a suspended pool. The daemon stops waiting for it and moves on.
+- The watchdog answers one question: is the daemon still running its loop? A tick that failed on a bad property has not hung, and restarting would not fix it.

@@ -40,6 +40,11 @@ jobs:
         # -p 1: every package uses the same test pool, so they cannot run in parallel
         run: sudo go test -tags=integration -count=1 -p 1 ./...
 
+      - name: Service test
+        run: |
+          go build -ldflags "-X main.version=upgraded" -o zvolta-upgraded ./cmd/zvolta
+          sudo ./scripts/test-service.sh ./zvolta ./zvolta-upgraded
+
       - name: Destroy test pool
         if: always()
         run: sudo ./scripts/setup-test-pool.sh destroy

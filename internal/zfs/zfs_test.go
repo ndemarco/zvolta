@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // MockCommander records calls and returns preset output.
@@ -143,9 +144,9 @@ func TestDestroySnapshot(t *testing.T) {
 
 func TestListSnapshots(t *testing.T) {
 	mock := NewMockCommander()
-	mock.Outputs["list -H -o name,creation -t snapshot -s creation -r -d 1 tank/data"] =
-		"tank/data@zvolta_hourly_2026-03-05T13-00-00Z\tWed Mar  5 13:00 2026\n" +
-			"tank/data@zvolta_hourly_2026-03-05T14-00-00Z\tWed Mar  5 14:00 2026\n"
+	mock.Outputs["list -H -p -o name,creation -t snapshot -s creation -r -d 1 tank/data"] =
+		"tank/data@zvolta_hourly_2026-03-05T13-00-00Z\t1772715600\n" +
+			"tank/data@zvolta_hourly_2026-03-05T14-00-00Z\t1772719200\n"
 	client := &Client{Cmd: mock}
 
 	snaps, err := client.ListSnapshots("tank/data")
@@ -160,6 +161,9 @@ func TestListSnapshots(t *testing.T) {
 	}
 	if snaps[0].SnapName != "zvolta_hourly_2026-03-05T13-00-00Z" {
 		t.Errorf("snapname = %q", snaps[0].SnapName)
+	}
+	if want := time.Date(2026, 3, 5, 13, 0, 0, 0, time.UTC); !snaps[0].Creation.Equal(want) {
+		t.Errorf("creation = %v, want %v", snaps[0].Creation, want)
 	}
 }
 

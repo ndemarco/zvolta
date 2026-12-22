@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -88,5 +89,25 @@ func TestLoadEmptyPrefix(t *testing.T) {
 	_, err := Load(path)
 	if err == nil {
 		t.Error("expected error for empty prefix")
+	}
+}
+
+func TestLoadTemplateKeys(t *testing.T) {
+	load := func(key string) error {
+		path := filepath.Join(t.TempDir(), "test.toml")
+		content := "[templates.standard]\n" + key + " = \"24\"\n"
+		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(path)
+		return err
+	}
+	if err := load("snapshot-hourly"); err != nil {
+		t.Errorf("known key rejected: %v", err)
+	}
+	for _, key := range []string{"snapshot-hourley", "template"} {
+		if err := load(key); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("key %q: error = %v, want one naming the key", key, err)
+		}
 	}
 }
