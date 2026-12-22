@@ -9,6 +9,10 @@ import (
 	"github.com/ndemarco/zvolta/internal/zfs"
 )
 
+// TierProperty is the ZFS user property that records a snapshot's tier under
+// the new tier-agnostic naming scheme (D18).
+const TierProperty = "org.zvolta:tier"
+
 // Manager handles snapshot creation, listing, and pruning.
 type Manager struct {
 	ZFS    *zfs.Client
@@ -17,20 +21,30 @@ type Manager struct {
 }
 
 // Create takes a snapshot of the given dataset for the specified tier.
+// The tier is recorded as the org.zvolta:tier user property on the snapshot
+// in the same atomic ZFS transaction as snapshot creation.
 func (m *Manager) Create(dataset string, tier Tier, t time.Time) error {
-	name := FormatName(m.Prefix, tier, t)
+	name := FormatName(m.Prefix, t)
 	m.Logger.Info("creating snapshot", "dataset", dataset, "name", name, "tier", string(tier))
-	if err := m.ZFS.CreateSnapshot(dataset, name); err != nil {
+	props := map[string]string{TierProperty: string(tier)}
+	if err := m.ZFS.CreateSnapshotWithProps(dataset, name, props); err != nil {
 		return fmt.Errorf("creating snapshot %s@%s: %w", dataset, name, err)
 	}
 	return nil
 }
 
-// ListManaged returns all Zvolta-managed snapshots for a dataset, grouped by tier.
+// ListManaged returns all Zvolta-managed snapshots for a dataset, grouped by
+// tier. Tier is sourced from the parsed name (legacy format) or, failing that,
+// from the org.zvolta:tier user property (new format).
 func (m *Manager) ListManaged(dataset string) (map[Tier][]ManagedSnapshot, error) {
 	snaps, err := m.ZFS.ListSnapshots(dataset)
 	if err != nil {
 		return nil, fmt.Errorf("listing snapshots for %s: %w", dataset, err)
+	}
+
+	tierProps, err := m.ZFS.GetSnapshotProperty(dataset, TierProperty)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s for %s: %w", TierProperty, dataset, err)
 	}
 
 	result := make(map[Tier][]ManagedSnapshot)
@@ -40,11 +54,23 @@ func (m *Manager) ListManaged(dataset string) (map[Tier][]ManagedSnapshot, error
 			// Not a Zvolta snapshot — skip
 			continue
 		}
-		ms := ManagedSnapshot{
-			Snapshot: s,
-			Parsed:   parsed,
+		tier := parsed.Tier
+		if tier == "" {
+			val := tierProps[s.Name]
+			if val == "" || val == "-" {
+				m.Logger.Debug("skipping zvolta snapshot with no tier", "snapshot", s.Name)
+				continue
+			}
+			t, err := ParseTier(val)
+			if err != nil {
+				m.Logger.Warn("skipping zvolta snapshot with invalid tier property",
+					"snapshot", s.Name, "value", val, "error", err)
+				continue
+			}
+			tier = t
+			parsed.Tier = t
 		}
-		result[parsed.Tier] = append(result[parsed.Tier], ms)
+		result[tier] = append(result[tier], ManagedSnapshot{Snapshot: s, Parsed: parsed})
 	}
 
 	// Sort each tier by timestamp (oldest first)

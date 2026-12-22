@@ -157,6 +157,60 @@ func TestIntegrationDryRun(t *testing.T) {
 	}
 }
 
+func TestIntegrationCreateSetsTierProperty(t *testing.T) {
+	requirePool(t, testPool)
+	mgr := testManager()
+	cleanSnapshots(t, mgr)
+	defer cleanSnapshots(t, mgr)
+
+	now := time.Date(2025, 5, 1, 12, 0, 0, 0, time.UTC)
+	if err := mgr.Create(testDataset, TierHourly, now); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	tierProps, err := mgr.ZFS.GetSnapshotProperty(testDataset, TierProperty)
+	if err != nil {
+		t.Fatalf("GetSnapshotProperty: %v", err)
+	}
+	expectedName := testDataset + "@" + FormatName(mgr.Prefix, now)
+	got := tierProps[expectedName]
+	if got != string(TierHourly) {
+		t.Errorf("tier property for %s = %q, want %q", expectedName, got, string(TierHourly))
+	}
+}
+
+func TestIntegrationListManagedHandlesLegacyNames(t *testing.T) {
+	requirePool(t, testPool)
+	mgr := testManager()
+	cleanSnapshots(t, mgr)
+	defer cleanSnapshots(t, mgr)
+
+	// Create a snapshot with the legacy name format directly via ZFS, no tier
+	// property — simulates a snapshot created by an older zvolta build.
+	legacyName := "zvolta_daily_2025-07-04T00-00-00Z"
+	if err := mgr.ZFS.CreateSnapshot(testDataset, legacyName); err != nil {
+		t.Fatalf("CreateSnapshot legacy: %v", err)
+	}
+
+	// Also create one new-format snapshot via the manager.
+	now := time.Date(2025, 7, 4, 14, 0, 0, 0, time.UTC)
+	if err := mgr.Create(testDataset, TierHourly, now); err != nil {
+		t.Fatalf("Create new: %v", err)
+	}
+
+	grouped, err := mgr.ListManaged(testDataset)
+	if err != nil {
+		t.Fatalf("ListManaged: %v", err)
+	}
+
+	if len(grouped[TierDaily]) != 1 {
+		t.Errorf("expected 1 daily (legacy), got %d", len(grouped[TierDaily]))
+	}
+	if len(grouped[TierHourly]) != 1 {
+		t.Errorf("expected 1 hourly (new format), got %d", len(grouped[TierHourly]))
+	}
+}
+
 func TestIntegrationLastSnapshotTimes(t *testing.T) {
 	requirePool(t, testPool)
 	mgr := testManager()

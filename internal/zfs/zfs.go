@@ -143,6 +143,41 @@ func (c *Client) CreateSnapshot(dataset, snapName string) error {
 	return err
 }
 
+// CreateSnapshotWithProps creates a ZFS snapshot and atomically sets user
+// properties on it via `zfs snapshot -o k=v`. Property keys/values are passed
+// through verbatim — callers should use the full property name (e.g. "org.zvolta:tier").
+func (c *Client) CreateSnapshotWithProps(dataset, snapName string, props map[string]string) error {
+	full := fmt.Sprintf("%s@%s", dataset, snapName)
+	args := make([]string, 0, 1+2*len(props)+1)
+	args = append(args, "snapshot")
+	for k, v := range props {
+		args = append(args, "-o", fmt.Sprintf("%s=%s", k, v))
+	}
+	args = append(args, full)
+	_, err := c.Cmd.Run(args...)
+	return err
+}
+
+// GetSnapshotProperty fetches a single user property value across all snapshots
+// directly under the given dataset (one-level recursive). Returns a map of full
+// snapshot name (dataset@snap) to property value. Snapshots with the property
+// unset have value "-".
+func (c *Client) GetSnapshotProperty(dataset, property string) (map[string]string, error) {
+	out, err := c.Cmd.Run("get", "-H", "-t", "snapshot", "-r", "-d", "1",
+		"-o", "name,value", property, dataset)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]string)
+	for _, line := range splitLines(out) {
+		parts := strings.SplitN(line, "\t", 2)
+		if len(parts) == 2 {
+			result[parts[0]] = parts[1]
+		}
+	}
+	return result, nil
+}
+
 // DestroySnapshot destroys a ZFS snapshot.
 func (c *Client) DestroySnapshot(dataset, snapName string) error {
 	full := fmt.Sprintf("%s@%s", dataset, snapName)

@@ -7,8 +7,8 @@ import (
 
 func TestFormatName(t *testing.T) {
 	ts := time.Date(2026, 3, 5, 14, 0, 0, 0, time.UTC)
-	got := FormatName("zvolta_", TierHourly, ts)
-	want := "zvolta_hourly_2026-03-05T14-00-00Z"
+	got := FormatName("zvolta_", ts)
+	want := "zvolta_2026-03-05T14-00-00Z"
 	if got != want {
 		t.Errorf("FormatName = %q, want %q", got, want)
 	}
@@ -17,8 +17,8 @@ func TestFormatName(t *testing.T) {
 func TestFormatNameConvertsToUTC(t *testing.T) {
 	est := time.FixedZone("EST", -5*3600)
 	ts := time.Date(2026, 3, 5, 9, 0, 0, 0, est) // 09:00 EST = 14:00 UTC
-	got := FormatName("zvolta_", TierHourly, ts)
-	want := "zvolta_hourly_2026-03-05T14-00-00Z"
+	got := FormatName("zvolta_", ts)
+	want := "zvolta_2026-03-05T14-00-00Z"
 	if got != want {
 		t.Errorf("FormatName = %q, want %q", got, want)
 	}
@@ -33,7 +33,17 @@ func TestParseName(t *testing.T) {
 		wantErr bool
 	}{
 		{
-			name:   "valid hourly",
+			name:   "new format — no tier in name",
+			input:  "zvolta_2026-03-05T14-00-00Z",
+			prefix: "zvolta_",
+			want: ParsedName{
+				Prefix:    "zvolta_",
+				Tier:      "", // tier resolved from property by caller
+				Timestamp: time.Date(2026, 3, 5, 14, 0, 0, 0, time.UTC),
+			},
+		},
+		{
+			name:   "legacy format — hourly",
 			input:  "zvolta_hourly_2026-03-05T14-00-00Z",
 			prefix: "zvolta_",
 			want: ParsedName{
@@ -43,7 +53,7 @@ func TestParseName(t *testing.T) {
 			},
 		},
 		{
-			name:   "valid frequent",
+			name:   "legacy format — frequent",
 			input:  "zvolta_frequent_2026-03-05T14-15-00Z",
 			prefix: "zvolta_",
 			want: ParsedName{
@@ -53,7 +63,17 @@ func TestParseName(t *testing.T) {
 			},
 		},
 		{
-			name:   "custom prefix",
+			name:   "custom prefix new format",
+			input:  "mysnaps_2026-01-01T00-00-00Z",
+			prefix: "mysnaps_",
+			want: ParsedName{
+				Prefix:    "mysnaps_",
+				Tier:      "",
+				Timestamp: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			},
+		},
+		{
+			name:   "custom prefix legacy format",
 			input:  "mysnaps_daily_2026-01-01T00-00-00Z",
 			prefix: "mysnaps_",
 			want: ParsedName{
@@ -64,18 +84,24 @@ func TestParseName(t *testing.T) {
 		},
 		{
 			name:    "wrong prefix",
-			input:   "other_hourly_2026-03-05T14-00-00Z",
+			input:   "other_2026-03-05T14-00-00Z",
 			prefix:  "zvolta_",
 			wantErr: true,
 		},
 		{
-			name:    "invalid tier",
+			name:    "invalid legacy tier",
 			input:   "zvolta_biweekly_2026-03-05T14-00-00Z",
 			prefix:  "zvolta_",
 			wantErr: true,
 		},
 		{
-			name:    "no separator",
+			name:    "garbage after prefix",
+			input:   "zvolta_notatimestamp",
+			prefix:  "zvolta_",
+			wantErr: true,
+		},
+		{
+			name:    "empty after prefix",
 			input:   "zvolta_",
 			prefix:  "zvolta_",
 			wantErr: true,
@@ -101,22 +127,19 @@ func TestParseName(t *testing.T) {
 	}
 }
 
-func TestRoundTrip(t *testing.T) {
+func TestRoundTripNewFormat(t *testing.T) {
 	prefix := "zvolta_"
 	ts := time.Date(2026, 6, 15, 8, 30, 0, 0, time.UTC)
-	for _, tier := range AllTiers() {
-		name := FormatName(prefix, tier, ts)
-		parsed, err := ParseName(name, prefix)
-		if err != nil {
-			t.Errorf("round-trip failed for tier %s: %v", tier, err)
-			continue
-		}
-		if parsed.Tier != tier {
-			t.Errorf("tier: got %s, want %s", parsed.Tier, tier)
-		}
-		if !parsed.Timestamp.Equal(ts) {
-			t.Errorf("timestamp: got %v, want %v", parsed.Timestamp, ts)
-		}
+	name := FormatName(prefix, ts)
+	parsed, err := ParseName(name, prefix)
+	if err != nil {
+		t.Fatalf("round-trip failed: %v", err)
+	}
+	if parsed.Tier != "" {
+		t.Errorf("new-format names should have empty Tier; got %q", parsed.Tier)
+	}
+	if !parsed.Timestamp.Equal(ts) {
+		t.Errorf("timestamp: got %v, want %v", parsed.Timestamp, ts)
 	}
 }
 

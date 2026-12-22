@@ -209,3 +209,21 @@ A per-dataset translation spec (the `org.zvolta:naming-algorithm` property) defi
 - Templates are infrastructure-level configuration (shared across many datasets), so they belong in the server config, not on individual datasets.
 - Merge-by-override is intuitive: the dataset ZFS property always wins, making it safe to set a template globally and override specific tiers per dataset.
 - A template name that doesn't exist in the server config is a hard error at resolve time, not a silent fallback — prevents misconfiguration from going undetected.
+
+---
+
+## D18: Samba Integration — Option D (.zfs/snapshot + tier-agnostic naming)
+
+**Decision:** Snapshots use tier-agnostic names (`zvolta_<timestamp>`). Tier is recorded as the `org.zvolta:tier` user property on each snapshot, set atomically with snapshot creation via `zfs snapshot -o`. Samba reads `.zfs/snapshot` directly via `vfs_shadow_copy2`, with a single `shadow:format` pattern that covers all tiers.
+
+**Rationale:**
+- `vfs_shadow_copy2`'s `shadow:format` is a single strftime/strptime pattern. With tier embedded in the name (`zvolta_hourly_…`, `zvolta_daily_…`), no single format string can match all tiers — there's no strftime specifier for "match any of these literal strings."
+- The realistic alternatives under Option A as previously framed were: one Samba share per tier (operationally bad), or a naming redesign. The redesign is contained (two files, ~1 day) and unlocks one Samba config covering all tiers.
+- Clone-mount (Option B) creates hundreds of mounts in normal use — rejected on operational grounds.
+- Symlink bridge (Option C) requires Samba's `wide links = yes`, re-introducing the security concern that flag exists to prevent — rejected.
+
+**Backward compatibility:** `ParseName` accepts both new (`zvolta_<ts>`) and legacy (`zvolta_<tier>_<ts>`) formats. `ListManaged` resolves tier from the parsed name when available, falls back to the `org.zvolta:tier` property otherwise. No migration needed; existing snapshots continue to be managed correctly until they age out of retention.
+
+**Supersedes:** D10 (deferred decision on Samba access path).
+
+Full analysis: `docs/p1-samba-decision.md`.
