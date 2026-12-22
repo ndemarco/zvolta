@@ -150,6 +150,14 @@ func TestIntegrationGetPropertiesRecursive(t *testing.T) {
 	}
 	defer client.InheritProperty(testPool, "org.zvolta:autosnap")
 
+	// Snapshots inherit the property too, and must not be reported as datasets.
+	const snapName = "recursive-get-check"
+	_ = client.DestroySnapshot(testDataset, snapName)
+	if err := client.CreateSnapshot(testDataset, snapName); err != nil {
+		t.Fatalf("CreateSnapshot: %v", err)
+	}
+	defer client.DestroySnapshot(testDataset, snapName)
+
 	results, err := client.GetPropertiesRecursive(testPool, "org.zvolta:autosnap")
 	if err != nil {
 		t.Fatalf("GetPropertiesRecursive: %v", err)
@@ -162,6 +170,9 @@ func TestIntegrationGetPropertiesRecursive(t *testing.T) {
 	}
 	if childVal != "on" {
 		t.Errorf("inherited value = %q, want %q", childVal, "on")
+	}
+	if _, ok := results[testDataset+"@"+snapName]; ok {
+		t.Errorf("snapshot reported as a dataset: %v", results)
 	}
 }
 

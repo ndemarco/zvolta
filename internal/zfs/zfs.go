@@ -104,9 +104,11 @@ func (c *Client) GetProperties(dataset string, properties []string) (map[string]
 }
 
 // GetPropertiesRecursive reads a property across a dataset and all its children.
-// Returns a map of dataset name to property value.
+// Returns a map of dataset name to property value. Snapshots are excluded: they
+// inherit user properties, so without the type filter each one would look like
+// a dataset with its own policy.
 func (c *Client) GetPropertiesRecursive(dataset, property string) (map[string]string, error) {
-	out, err := c.Cmd.Run("get", "-H", "-r", "-o", "name,value", property, dataset)
+	out, err := c.Cmd.Run("get", "-H", "-r", "-t", "filesystem,volume", "-o", "name,value", property, dataset)
 	if err != nil {
 		return nil, err
 	}
