@@ -13,7 +13,7 @@ Existing tools like [SANoid](https://github.com/jimsalterjrs/sanoid) work, but t
 - **Policy lives on the dataset.** Snapshot frequency and retention are set as ZFS custom properties (`org.zvolta:*`), inherited down the dataset tree. No config file to keep in sync.
 - **Single binary, no dependencies.** Written in Go. No Perl, no cron, no runtime requirements.
 - **Built-in scheduler.** Runs as a systemd daemon with clock-aligned snapshot scheduling.
-- **Samba integration.** (Phase 2) Deterministic name translation exposes ZFS snapshots as Windows Previous Versions — no mapping database, no state to corrupt.
+- **Samba integration.** (Phase 2) Snapshot names that Samba reads directly, so ZFS snapshots appear as Windows Previous Versions — no mapping database, no state to corrupt.
 
 ## Status
 
@@ -75,8 +75,8 @@ Properties inherit from parent datasets. Set a policy on `pool/data` and all chi
 | **Configuration** | `sanoid.conf` file | ZFS custom properties on the datasets themselves |
 | **Policy inheritance** | Manual per-dataset config sections | Native ZFS property inheritance |
 | **Time handling** | Localtime (complex DST workarounds) | UTC throughout (no DST issues) |
-| **Snapshot naming** | `autosnap_{date}_{time}_{tier}` | `{prefix}{tier}_{ISO8601}` (configurable prefix) |
-| **Samba integration** | None | Deterministic name translation (Phase 2) |
+| **Snapshot naming** | `autosnap_{date}_{time}_{tier}` | `{prefix}{ISO8601}` (configurable prefix; tiers in a ZFS property) |
+| **Samba integration** | None | Reads snapshot names directly (Phase 2) |
 | **Runtime dependencies** | Perl, cron, Config::IniFiles | None |
 | **Retention model** | Dual-constraint (age AND count) | Count-based (keep newest N) |
 

@@ -119,8 +119,10 @@ The name encodes three things:
 2. **Tier** (`hourly`, `daily`, etc.) — required for per-tier retention/pruning
 3. **Timestamp** (ISO 8601) — deterministic, lexicographically sortable, unique at 1-minute resolution
 
+**Superseded by D18:** the tier is no longer part of the name, and there is no translation layer or translation property. The rest of this entry is the original decision.
+
 **Samba name translation (Phase 2):**
-A per-dataset translation spec (the `org.zvolta:naming-algorithm` property) defines how to deterministically convert the Zvolta-native name into a Samba-compatible shadow copy name (e.g., `@GMT-2026.03.05-14.00.00`). The translation is:
+A per-dataset translation spec, held in a ZFS property, defines how to deterministically convert the Zvolta-native name into a Samba-compatible shadow copy name (e.g., `@GMT-2026.03.05-14.00.00`). The translation is:
 - Algorithmic and stateless — no mapping database
 - Reversible — given a Samba name, you can recover the ZFS snapshot name
 - Per-dataset configurable — different datasets can use different translation specs
@@ -132,6 +134,8 @@ A per-dataset translation spec (the `org.zvolta:naming-algorithm` property) defi
 ## D10: Samba `.zfs/snapshot` vs Clone-Mount — Deferred
 
 **Decision:** Whether Samba reads from `.zfs/snapshot/<name>` directly or requires clone-mounted snapshots is deferred for investigation during Phase 2.
+
+**Superseded by D18.**
 
 ---
 
@@ -214,7 +218,7 @@ A per-dataset translation spec (the `org.zvolta:naming-algorithm` property) defi
 
 ## D18: Samba Integration — Option D (.zfs/snapshot + tier-agnostic naming)
 
-**Decision:** Snapshots use tier-agnostic names (`zvolta_<timestamp>`). Tier is recorded as the `org.zvolta:tier` user property on each snapshot, set atomically with snapshot creation via `zfs snapshot -o`. Samba reads `.zfs/snapshot` directly via `vfs_shadow_copy2`, with a single `shadow:format` pattern that covers all tiers.
+**Decision:** Snapshots use tier-agnostic names (`zvolta_<timestamp>`). The tiers a snapshot serves are recorded in its `org.zvolta:tier` user property, set atomically with snapshot creation via `zfs snapshot -o`. Samba reads `.zfs/snapshot` directly via `vfs_shadow_copy2`, with a single `shadow:format` pattern that covers all tiers.
 
 **Rationale:**
 - `vfs_shadow_copy2`'s `shadow:format` is a single strftime/strptime pattern. With tier embedded in the name (`zvolta_hourly_…`, `zvolta_daily_…`), no single format string can match all tiers — there's no strftime specifier for "match any of these literal strings."
@@ -222,8 +226,12 @@ A per-dataset translation spec (the `org.zvolta:naming-algorithm` property) defi
 - Clone-mount (Option B) creates hundreds of mounts in normal use — rejected on operational grounds.
 - Symlink bridge (Option C) requires Samba's `wide links = yes`, re-introducing the security concern that flag exists to prevent — rejected.
 
+**One snapshot per instant:** Tiers due at the same moment share one snapshot, because they would share one name. `org.zvolta:tier` holds a comma-separated list, e.g. `hourly,daily,weekly`. A snapshot is pruned only when none of its tiers needs it. A tier with no retention count keeps its snapshots, so a missing or mistyped policy value never deletes anything.
+
+**Snapshot directory:** `snapdir` stays `hidden`. Samba can open `.zfs/snapshot` by path, and a visible directory would draw backups and ownership repairs into read-only snapshots.
+
 **Backward compatibility:** `ParseName` accepts both new (`zvolta_<ts>`) and legacy (`zvolta_<tier>_<ts>`) formats. `ListManaged` resolves tier from the parsed name when available, falls back to the `org.zvolta:tier` property otherwise. No migration needed; existing snapshots continue to be managed correctly until they age out of retention.
 
-**Supersedes:** D10 (deferred decision on Samba access path).
+**Supersedes:** D10 (deferred decision on Samba access path), and the tier-in-name format and translation layer in D9.
 
 Full analysis: `docs/p1-samba-decision.md`.

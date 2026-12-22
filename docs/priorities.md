@@ -2,18 +2,28 @@
 
 ---
 
-## P1 — Samba / Windows Previous Versions Integration
+Zvolta's primary purpose is fast local rollback, with policy held in inheritable ZFS properties instead of a separate config file. Windows Previous Versions is the second goal.
 
-**Goal:** Windows clients on the same SMB share see ZFS snapshots as "Previous Versions" natively — no client software, no manual restore.
+---
 
-**Decision (D10/D18):** Option D — `.zfs/snapshot` direct access via `vfs_shadow_copy2`, with snapshot names refactored to be tier-agnostic. Tier moves to the `org.zvolta:tier` user property. Full analysis in [p1-samba-decision.md](p1-samba-decision.md).
+## P1 — Replace sanoid for local rollback
 
-**Implementation order:**
+**Goal:** Zvolta is reliable enough to take over snapshots on a production ZFS server, one dataset first.
 
-1. Naming + tier-property refactor (in progress) — `internal/snapshot/`, `internal/zfs/`
-2. `org.zvolta:samba-expose` property enforcement — daemon sets `snapdir=visible` on datasets where this is on
-3. `zvolta samba-config <share>` helper — emits a ready-to-paste `[share]` block
-4. Integration tests against a real Samba instance
+1. Tier-agnostic snapshot names, with one snapshot for all tiers due at the same instant (D18)
+2. Validation and resilience hardening
+3. Metrics and the v0.2.0 release
+
+---
+
+## P2 — Windows Previous Versions through Samba
+
+**Goal:** Windows clients on an SMB share see ZFS snapshots as "Previous Versions" natively — no client software, no manual restore.
+
+**Decision (D18):** Samba reads `.zfs/snapshot` directly via `vfs_shadow_copy2`. Full analysis in [p1-samba-decision.md](p1-samba-decision.md).
+
+1. `zvolta samba-config <share>` helper — emits a ready-to-paste `[share]` block
+2. Integration tests against a real Samba instance, including Windows permissions and a hidden `.zfs` directory
 
 ---
 
