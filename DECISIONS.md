@@ -152,7 +152,7 @@ A dataset can override the offset (D16).
 
 ## D15: SIGHUP — Config Reload (fields that are safe vs. require restart)
 
-**Decision:** SIGHUP reloads the config file in place. Fields that are safe to update at runtime (`datasets`, `schedule_offset`) are applied immediately. The others (`snapshot_prefix`, `zfs_binary`, `log_level`) need a daemon restart, and a change to them is ignored with a warning.
+**Decision:** SIGHUP reloads the config file in place. Fields that are safe to update at runtime (`datasets`, `schedule_offset`, `metrics_dir`) are applied immediately. The others (`snapshot_prefix`, `zfs_binary`, `log_level`) need a daemon restart, and a change to them is ignored with a warning.
 
 **Rationale:**
 - `snapshot_prefix` is baked into every snapshot name Zvolta manages. Changing it at runtime would cause the daemon to stop recognising its own snapshots and create duplicates.
@@ -217,3 +217,22 @@ Any invalid property logs one warning that names the dataset, the property and t
 **Rationale:**
 - A killed `zfs` process can stay blocked in the kernel, for example on a suspended pool. The daemon stops waiting for it and moves on.
 - The watchdog answers one question: is the daemon still running its loop? A tick that failed on a bad property has not hung, and restarting would not fix it.
+
+---
+
+## D21: Metrics — node_exporter Textfile
+
+**Decision:** When `metrics_dir` is set, the daemon writes `zvolta.prom` there after every tick, for node_exporter's textfile collector. It has no HTTP endpoint.
+
+| Metric | Meaning |
+|---|---|
+| `zvolta_last_snapshot_timestamp_seconds{dataset,tier}` | Time of the newest snapshot. Absent if the tier has none |
+| `zvolta_snapshot_count{dataset,tier}` | Snapshots the tier has |
+| `zvolta_last_tick_timestamp_seconds` | When the daemon last finished checking its datasets |
+| `zvolta_tick_errors_total` | Checks with at least one error since the daemon started |
+
+A dataset that cannot be read keeps its last known values.
+
+**Rationale:**
+- No listening port and no Prometheus library in the binary
+- If the values disappeared on an error, an alert for stale snapshots would go quiet when it is needed

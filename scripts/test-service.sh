@@ -30,7 +30,9 @@ fi
 
 install -m 0755 "$BINARY" /usr/local/bin/zvolta
 install -D -m 0644 configs/zvolta.toml.example /etc/zvolta/zvolta.toml.example
-echo 'datasets = ["zvolta-test"]' > /etc/zvolta/zvolta.toml
+METRICS_DIR=/var/lib/node_exporter/textfile
+mkdir -p "$METRICS_DIR"
+printf 'datasets = ["zvolta-test"]\nmetrics_dir = "%s"\n' "$METRICS_DIR" > /etc/zvolta/zvolta.toml
 install -m 0644 configs/zvolta.service /lib/systemd/system/zvolta.service
 
 # This one is past retention, so the daemon must destroy it.
@@ -49,6 +51,16 @@ done
 snapshots | grep -q '@zvolta_202[1-9]' || fail "no snapshot was created"
 snapshots | grep -q '@zvolta_2020' && fail "the expired snapshot was not destroyed"
 [ -f /run/zvolta/zvolta.pid ] || fail "no lock file in /run/zvolta"
+
+# The file is written at the end of the tick, just after the snapshots.
+for _ in $(seq 1 20); do
+    [ -f "$METRICS_DIR/zvolta.prom" ] && break
+    sleep 0.5
+done
+grep -qx 'zvolta_snapshot_count{dataset="zvolta-test/data",tier="hourly"} 1' "$METRICS_DIR/zvolta.prom" ||
+    fail "metrics file is missing or wrong"
+[ "$(stat -c %a "$METRICS_DIR/zvolta.prom")" = 644 ] || fail "node_exporter could not read the metrics file"
+zvolta status | tee /dev/stderr | grep -q '1, 0m ago' || fail "status does not show the snapshot age"
 
 pid="$(main_pid)"
 ./scripts/postinstall.sh

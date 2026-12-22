@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ndemarco/zvolta/internal/config"
+	"github.com/ndemarco/zvolta/internal/metrics"
 	"github.com/ndemarco/zvolta/internal/policy"
 	"github.com/ndemarco/zvolta/internal/scheduler"
 	"github.com/ndemarco/zvolta/internal/snapshot"
@@ -27,6 +29,8 @@ type Daemon struct {
 	Scheduler  *scheduler.Schedule
 	Snapshots  *snapshot.Manager
 	Logger     *slog.Logger
+
+	metrics metrics.Metrics
 }
 
 // New creates a Daemon from a loaded config.
@@ -200,6 +204,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 // does not fix a bad property.
 func (d *Daemon) tick(now time.Time) error {
 	var firstErr error
+	managed := make(map[string]bool)
 	for _, root := range d.Config.Datasets {
 		policies, err := d.Policy.ResolveAll(root)
 		if err != nil {
@@ -210,6 +215,7 @@ func (d *Daemon) tick(now time.Time) error {
 		}
 
 		for i := range policies {
+			managed[policies[i].Dataset] = true
 			if err := d.processDataset(&policies[i], now); err != nil {
 				d.Logger.Error("failed to process dataset", "dataset", policies[i].Dataset, "error", err)
 				if firstErr == nil {
@@ -219,6 +225,7 @@ func (d *Daemon) tick(now time.Time) error {
 			d.notify("WATCHDOG=1")
 		}
 	}
+	d.writeMetrics(managed, firstErr != nil)
 	d.notify("WATCHDOG=1")
 	return firstErr
 }
@@ -245,5 +252,49 @@ func (d *Daemon) processDataset(p *policy.Policy, now time.Time) error {
 		}
 	}
 
-	return createErr
+	return errors.Join(createErr, d.collectMetrics(p))
+}
+
+// collectMetrics records the snapshots a dataset has now. Tiers in the policy
+// are reported even when they have none.
+func (d *Daemon) collectMetrics(p *policy.Policy) error {
+	if d.Config.MetricsDir == "" {
+		return nil
+	}
+	grouped, err := d.Snapshots.ListManaged(p.Dataset)
+	if err != nil {
+		return fmt.Errorf("collecting metrics: %w", err)
+	}
+	stats := make(map[snapshot.Tier]metrics.TierStats)
+	for tier := range p.Retention {
+		stats[tier] = metrics.TierStats{}
+	}
+	for tier, snaps := range grouped {
+		stats[tier] = metrics.TierStats{Count: len(snaps), Last: snaps[len(snaps)-1].Timestamp}
+	}
+	if d.metrics.Datasets == nil {
+		d.metrics.Datasets = make(map[string]map[snapshot.Tier]metrics.TierStats)
+	}
+	d.metrics.Datasets[p.Dataset] = stats
+	return nil
+}
+
+// writeMetrics finishes a tick by writing the metrics file. After a tick with
+// errors, datasets missing from managed keep their last known values, so that a
+// stale-snapshot alert still sees the ones that could not be read.
+func (d *Daemon) writeMetrics(managed map[string]bool, failed bool) {
+	if failed {
+		d.metrics.TickErrors++
+	} else {
+		maps.DeleteFunc(d.metrics.Datasets, func(dataset string, _ map[snapshot.Tier]metrics.TierStats) bool {
+			return !managed[dataset]
+		})
+	}
+	if d.Config.MetricsDir == "" {
+		return
+	}
+	d.metrics.LastTick = time.Now()
+	if err := d.metrics.Write(d.Config.MetricsDir); err != nil {
+		d.Logger.Error("could not write metrics", "error", err)
+	}
 }

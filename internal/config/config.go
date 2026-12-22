@@ -28,6 +28,10 @@ type Config struct {
 	// Datasets lists the root datasets Zvolta should manage. Zvolta reads policies
 	// recursively under each root.
 	Datasets []string `toml:"datasets"`
+
+	// MetricsDir is where zvolta.prom is written for node_exporter's textfile
+	// collector. Empty means no metrics.
+	MetricsDir string `toml:"metrics_dir"`
 }
 
 // Duration wraps time.Duration for TOML string parsing (e.g., "5m", "-30s").

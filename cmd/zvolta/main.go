@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strconv"
 	"text/tabwriter"
 	"time"
 
@@ -81,14 +80,17 @@ func daemonCmd() *cobra.Command {
 func statusCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
-		Short: "Show managed datasets and their policies",
+		Short: "Show managed datasets, their policies and the age of the newest snapshots",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadConfig()
 			if err != nil {
 				return err
 			}
 			client := zfs.NewClient(cfg.ZFSBinary)
-			engine := &policy.Engine{ZFS: client, Logger: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+			logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+			engine := &policy.Engine{ZFS: client, Logger: logger}
+			mgr := &snapshot.Manager{ZFS: client, Prefix: cfg.SnapshotPrefix, Logger: logger}
+			now := time.Now()
 
 			w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(w, "DATASET\tAUTOSNAP\tAUTOPRUNE\tFREQ\tHOURLY\tDAILY\tWEEKLY\tMONTHLY\tYEARLY")
@@ -99,19 +101,17 @@ func statusCmd() *cobra.Command {
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "error scanning %s: %v\n", root, err)
 					hasError = true
-					continue
 				}
 				for _, p := range policies {
+					last, err := mgr.LastSnapshotTimes(p.Dataset)
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "error reading %s: %v\n", p.Dataset, err)
+						hasError = true
+						continue
+					}
 					fmt.Fprintf(w, "%s\t%v\t%v", p.Dataset, p.AutoSnap, p.AutoPrune)
 					for _, tier := range snapshot.AllTiers() {
-						keep := "-"
-						if n, ok := p.Retention[tier]; ok {
-							keep = strconv.Itoa(n)
-							if tier == snapshot.TierFrequent && n > 0 {
-								keep += fmt.Sprintf("@%dm", p.FrequentPeriod)
-							}
-						}
-						fmt.Fprintf(w, "\t%s", keep)
+						fmt.Fprintf(w, "\t%s", statusCell(&p, tier, last[tier], now))
 					}
 					fmt.Fprintln(w)
 				}

@@ -36,6 +36,7 @@ internal/
   scheduler/         Clock-aligned snapshot scheduling
   snapshot/          Snapshot creation, listing, pruning
   daemon/            Daemon lifecycle, signal handling
+  metrics/           Prometheus textfile output
 configs/             Example config files
 ```
 

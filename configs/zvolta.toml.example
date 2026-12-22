@@ -17,3 +17,9 @@
 
 # Root datasets to manage. Zvolta reads policies recursively under each root.
 # datasets = ["tank/data", "tank/home"]
+
+# Directory for Prometheus metrics, normally node_exporter's textfile directory.
+# Zvolta writes zvolta.prom there every minute. Unset means no metrics. The
+# systemd unit allows writing to the directory shown here; for any other, add
+# ReadWritePaths= in a drop-in (systemctl edit zvolta).
+# metrics_dir = "/var/lib/node_exporter/textfile"
