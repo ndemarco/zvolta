@@ -226,8 +226,8 @@ Any invalid property logs one warning that names the dataset, the property and t
 
 | Metric | Meaning |
 |---|---|
-| `zvolta_last_snapshot_timestamp_seconds{dataset,tier}` | Time of the newest snapshot. Absent if the tier has none |
-| `zvolta_snapshot_count{dataset,tier}` | Snapshots the tier has |
+| `zvolta_last_snapshot_timestamp_seconds{dataset,tier}` | Time of the newest snapshot counted below. Absent if there is none |
+| `zvolta_snapshot_count{dataset,tier}` | Snapshots the tier has. With `autoprune` on, one that survives only because another tier needs it is not counted, so the value settles at the retention count |
 | `zvolta_last_tick_timestamp_seconds` | When the daemon last finished checking its datasets |
 | `zvolta_tick_errors_total` | Checks with at least one error since the daemon started |
 

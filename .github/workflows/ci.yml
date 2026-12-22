@@ -38,7 +38,8 @@ jobs:
 
       - name: Integration tests
         # -p 1: every package uses the same test pool, so they cannot run in parallel
-        run: sudo go test -tags=integration -count=1 -p 1 ./...
+        # -v: a test skipped for want of a pool shows in the log
+        run: sudo go test -v -tags=integration -count=1 -p 1 ./...
 
       - name: Service test
         run: |

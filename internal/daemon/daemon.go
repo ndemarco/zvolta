@@ -256,7 +256,9 @@ func (d *Daemon) processDataset(p *policy.Policy, now time.Time) error {
 }
 
 // collectMetrics records the snapshots a dataset has now. Tiers in the policy
-// are reported even when they have none.
+// are reported even when they have none. With autoprune on, a snapshot that
+// survives only because another tier needs it is not counted, so a tier's count
+// settles at its retention count.
 func (d *Daemon) collectMetrics(p *policy.Policy) error {
 	if d.Config.MetricsDir == "" {
 		return nil
@@ -270,6 +272,12 @@ func (d *Daemon) collectMetrics(p *policy.Policy) error {
 		stats[tier] = metrics.TierStats{}
 	}
 	for tier, snaps := range grouped {
+		if p.AutoPrune {
+			snaps = snapshot.Needed(tier, snaps, p.Retention)
+		}
+		if len(snaps) == 0 {
+			continue
+		}
 		stats[tier] = metrics.TierStats{Count: len(snaps), Last: snaps[len(snaps)-1].Timestamp}
 	}
 	if d.metrics.Datasets == nil {
